@@ -134,7 +134,7 @@ jobs:
         # declares no dependencies, which is the property the wheel ships.
         run: |
           pip install --require-hashes -r requirements-build.txt
-          python -m pip install -r requirements.txt
+          python -m pip install --require-hashes --only-binary=:all: --retries 8 --timeout 60 -r requirements.txt
 
       - name: Install the package itself
         # For the suite, not for the build: the moment the client gains a

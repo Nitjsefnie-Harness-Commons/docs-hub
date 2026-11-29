@@ -183,7 +183,7 @@ def test_dependabot_groups_every_pip_version_update_into_one_pull_request():
         (_REPO / ".github/dependabot.yml").read_text(encoding="utf-8"))["updates"]
     pip = [entry for entry in updates if entry["package-ecosystem"] == "pip"]
     assert [entry["directory"] for entry in pip] == ["/"]
-    assert pip[0]["groups"] == {"version-updates": {"patterns": ["*"]}}
+    assert pip[0]["groups"] == {"pip": {"patterns": ["*"]}}
 
 
 @pytest.mark.parametrize("major", [16, 17])

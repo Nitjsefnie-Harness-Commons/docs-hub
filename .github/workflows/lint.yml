@@ -67,7 +67,7 @@ jobs:
         # The runtime deps too: without fastapi and psycopg importable, pylint
         # reports 19 import-errors and stops seeing the code behind them.
         run: |
-          pip install -r requirements.txt
+          pip install --require-hashes --only-binary=:all: --retries 8 --timeout 60 -r requirements.txt
           pip install --require-hashes -r requirements-dev.txt
 
       - name: pylint
