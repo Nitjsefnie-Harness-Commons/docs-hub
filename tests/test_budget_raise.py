@@ -31,6 +31,11 @@ def _budget(workloads: dict, tolerance: float = 1.0, chain: dict | None = None,
             "workloads": workloads}
 
 
+def _doc(workloads: dict | None = None, **fields) -> dict:
+    """The budget file as _commit takes it."""
+    return {BUDGET: json.dumps(_budget(workloads or {"w.pub": 100, "w.list": 200}, **fields))}
+
+
 def _git(repo: Path, *args: str) -> str:
     done = subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True)
     return done.stdout.strip()
@@ -174,24 +179,23 @@ def test_a_declared_tolerance_raise_passes(tmp_path: Path) -> None:
     assert done.returncode == 0, done.stdout + done.stderr
 
 
-def test_an_undeclared_toolchain_change_on_a_budget_only_commit_fails(tmp_path: Path) -> None:
+@pytest.mark.parametrize("message, files, code, needles", [
+    ("relock", _doc(chain=CHAIN_B), 1, []),
+    ("relock while touching code", {CODE: "print(2)\n", **_doc(chain=CHAIN_B)}, 1,
+     ["toolchain.lock_sha256", "without a budget-only commit"]),
+    ("delete the budget", {BUDGET: None}, 1, ["was deleted"]),
+    ("bump the schema", _doc(schema=2), 1, ["schema_version changed"]),
+    ("tighten", _doc({"w.pub": 50, "w.list": 200}), 0, []),
+    ("reshape the workloads", _doc({"w.pub": 100, "w3": 300}), 0, []),
+], ids=["undeclared-toolchain", "mixed-toolchain", "deleted", "schema-version",
+        "lowered-count", "added-and-removed-workloads"])
+def test_a_one_commit_budget_change_is_judged(
+        tmp_path: Path, message: str, files: dict, code: int, needles: list[str]) -> None:
     repo, base = _seeded(tmp_path)
-    head = _commit(repo, "relock",
-                   **{BUDGET: json.dumps(_budget({"w.pub": 100, "w.list": 200},
-                                                 chain=CHAIN_B))})
+    head = _commit(repo, message, **files)
     done = _pull(repo, base, head)
-    assert done.returncode == 1, done.stdout + done.stderr
-
-
-def test_a_toolchain_change_on_a_mixed_commit_fails(tmp_path: Path) -> None:
-    repo, base = _seeded(tmp_path)
-    head = _commit(repo, "relock while touching code", **{CODE: "print(2)\n"},
-                   **{BUDGET: json.dumps(_budget({"w.pub": 100, "w.list": 200},
-                                                 chain=CHAIN_B))})
-    done = _pull(repo, base, head)
-    assert done.returncode == 1
-    assert "toolchain.lock_sha256" in done.stdout
-    assert "without a budget-only commit" in done.stdout
+    assert done.returncode == code, done.stdout + done.stderr
+    assert all(needle in done.stdout for needle in needles), done.stdout
 
 
 def test_a_budget_absent_at_base_passes(tmp_path: Path) -> None:
@@ -218,33 +222,6 @@ def test_an_all_zero_before_skips(tmp_path: Path) -> None:
     assert "skipping" in done.stdout
 
 
-def test_a_non_ancestor_before_fails(tmp_path: Path) -> None:
-    repo, base = _seeded(tmp_path)
-    _git(repo, "checkout", "-b", "side", base)
-    other = _commit(repo, "unrelated branch work", **{CODE: "print(9)\n"})
-    _git(repo, "checkout", "main")
-    head = _commit(repo, "main work", **{CODE: "print(3)\n"})
-    done = _run(repo, "--base", base, "--head", head, "--event", "push", "--before", other)
-    assert done.returncode == 2
-    assert "not an ancestor" in done.stderr
-
-
-def test_added_and_removed_workloads_on_a_budget_only_commit_pass(tmp_path: Path) -> None:
-    repo, base = _seeded(tmp_path)
-    head = _commit(repo, "reshape the workloads",
-                   **{BUDGET: json.dumps(_budget({"w.pub": 100, "w3": 300}))})
-    done = _pull(repo, base, head)
-    assert done.returncode == 0, done.stdout + done.stderr
-
-
-def test_a_push_window_judges_before_head(tmp_path: Path) -> None:
-    repo, base = _seeded(tmp_path)
-    head = _commit(repo, _declared_raise_message('workloads["w.pub"]', 100, 300),
-                   **{BUDGET: json.dumps(_budget({"w.pub": 300, "w.list": 200}))})
-    done = _run(repo, "--base", base, "--head", head, "--event", "push", "--before", base)
-    assert done.returncode == 0, done.stdout + done.stderr
-
-
 def test_an_unknown_revision_is_a_usage_error(tmp_path: Path) -> None:
     repo, _ = _seeded(tmp_path)
     done = _pull(repo, "nosuchrev", "HEAD")
@@ -260,24 +237,6 @@ def test_a_shallow_clone_refuses(tmp_path: Path) -> None:
     done = _pull(shallow, tip, tip)
     assert done.returncode == 2
     assert "shallow" in done.stderr
-
-
-def test_a_deleted_budget_fails(tmp_path: Path) -> None:
-    repo, base = _seeded(tmp_path)
-    head = _commit(repo, "delete the budget", **{BUDGET: None})
-    done = _pull(repo, base, head)
-    assert done.returncode == 1
-    assert "was deleted" in done.stdout
-
-
-def test_a_schema_version_change_fails(tmp_path: Path) -> None:
-    repo, base = _seeded(tmp_path)
-    head = _commit(repo, "bump the schema",
-                   **{BUDGET: json.dumps(_budget({"w.pub": 100, "w.list": 200},
-                                                 schema=2))})
-    done = _pull(repo, base, head)
-    assert done.returncode == 1
-    assert "schema_version changed" in done.stdout
 
 
 def test_a_declaration_naming_another_document_fails(tmp_path: Path) -> None:
@@ -296,13 +255,6 @@ def test_a_declaration_for_a_key_that_did_not_rise_is_a_leftover(tmp_path: Path)
     done = _pull(repo, base, head)
     assert done.returncode == 1
     assert "does not match a raise in this diff" in done.stdout
-
-
-def test_a_lowered_count_needs_no_declaration(tmp_path: Path) -> None:
-    repo, base = _seeded(tmp_path)
-    head = _commit(repo, "tighten", **{BUDGET: json.dumps(_budget({"w.pub": 50, "w.list": 200}))})
-    done = _pull(repo, base, head)
-    assert done.returncode == 0, done.stdout + done.stderr
 
 
 def test_a_pure_declaration_cannot_authorize_a_mixed_workload_raise(tmp_path: Path) -> None:

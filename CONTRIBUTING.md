@@ -186,7 +186,12 @@ That commit touches nothing but the budget file; `<key>` is the leaf path
 (e.g. `workloads["service.list"]` or `tolerance_pct`). The check refuses
 malformed, duplicate, leftover or otherwise unconsumed declarations. A
 rebase merge keeps the declaration lines; a squash may drop them, which
-then refuses on `master`'s push.
+then refuses on `master`'s push. A `master` push that is not a
+fast-forward of its `before` (a force-push) carries no window of its own
+commits, so the check compares the budget at `before` with the head's
+directly and honours no declaration: a raise there lands as its own
+fast-forward push. A `before` the checkout lacks is fetched from `origin`
+by its SHA.
 
 A toolchain mismatch (any recorded `toolchain` field, `lock_sha256`
 included, differing from the run's) is judged by that paired run: the

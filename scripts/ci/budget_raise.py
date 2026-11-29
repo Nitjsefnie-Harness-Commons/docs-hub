@@ -12,8 +12,11 @@ workload adds/removes also require budget-only steps;
 mixed workload/tolerance steps may only decrease. Merge steps use combined
 diffs, excluding inherited parent work. An absent-at-base budget seeds the
 whole window. The window is merge-base(base, head)..head on a pull_request,
-before..head (ancestor required) on a default-branch push; side-branch
-pushes defer to pull_request. Other events and an all-zero
+before..head on a default-branch push whose before is an ancestor of head;
+side-branch pushes defer to pull_request. A default-branch push that is not
+a fast-forward (a rewritten history) has no window: the budget at before is
+judged against head's directly, honouring no declaration. A before the
+clone lacks is fetched from origin. Other events and an all-zero
 before skip with a message. A squash merge can drop the raise commit's
 lines from the window history; a rebase merge keeps them.
 """
@@ -50,6 +53,7 @@ _finding = _CHAIN.finding
 _consume_declaration = _CHAIN.consume_declaration
 _declaration_mismatch = _CHAIN.declaration_mismatch
 _ZERO = "0" * 40
+_FULL_SHA = re.compile(r"[0-9a-f]{40}")
 _WALK_EVENTS = ("pull_request", "push")
 
 
@@ -81,6 +85,24 @@ def resolve_commit(cwd: Path, rev: str) -> str:
     if result.returncode != 0:
         raise ValueError(f"unknown revision: {rev}")
     return result.stdout.strip()
+
+
+def resolve_pushed(cwd: Path, rev: str) -> str:
+    """A push's before, fetched by SHA from origin when the clone lacks it
+    (a force-pushed old tip is on no ref the checkout fetched)."""
+    try:
+        return resolve_commit(cwd, rev)
+    except ValueError:
+        if not _FULL_SHA.fullmatch(rev):
+            raise
+    # No depth flag: a shallow boundary would make merge-base wrong.
+    fetch = _git(cwd, ["fetch", "--no-tags", "--quiet", "--end-of-options", "origin", rev])
+    try:
+        return resolve_commit(cwd, rev)
+    except ValueError:
+        raise ValueError(
+            f"unknown revision: {rev}; fetching it from origin did not supply it "
+            f"(exit {fetch.returncode}: {fetch.stderr.strip()})") from None
 
 
 def merge_base(cwd: Path, base: str, head: str) -> str:
@@ -370,6 +392,28 @@ def _judge(cwd: Path, window_base: str, head_sha: str) -> list[str]:
     return findings
 
 
+def _judge_rewritten(cwd: Path, before_sha: str, head_sha: str) -> list[str]:
+    """Every relaxation of head's document against before's; a rewritten
+    history has no reviewed window, so no declaration sanctions a raise."""
+    base, head = (read_document(cwd, sha, DOCUMENT) for sha in (before_sha, head_sha))
+    findings = _relaxations(base, head, {})
+    if base is None or head is None:
+        return findings
+    before, after = _CHAIN.normalized(leaves(base)), _CHAIN.normalized(leaves(head))
+    return findings + [
+        _finding(DOCUMENT, key, was, after[key], "raised; it may only fall")
+        for key, was in before.items() if _CHAIN.numeric_key(key) and _is_number(was)
+        and _is_number(after.get(key)) and after[key] > was]
+
+
+def _verdict(findings: list[str], against: str,
+             rule: str = "the budget may only tighten") -> tuple[int, list[str]]:
+    if findings:
+        return 1, [*findings, f"budget-raise: {len(findings)} relaxation(s) "
+                   f"against {against}; {rule}"]
+    return 0, [f"budget-raise: {DOCUMENT} not relaxed against {against} — ok"]
+
+
 def run(cwd: Path, base: str | None, head: str | None, before: str | None,
         event: str | None, ref_name: str | None = None,
         default_branch: str | None = None) -> tuple[int, list[str]]:
@@ -398,26 +442,21 @@ def run(cwd: Path, base: str | None, head: str | None, before: str | None,
         if before.strip() == _ZERO:
             return 0, ["budget-raise: the push created its branch, so no "
                        "window precedes it — skipping"]
-        before_sha = resolve_commit(cwd, before)
+        before_sha = resolve_pushed(cwd, before)
         if not is_ancestor(cwd, before_sha, head_sha):
-            raise ValueError(
-                f"{before} is not an ancestor of {head}; the push window is "
-                "not the push's own commits")
-        window_base = before_sha
-        label = ("base", before_sha)
+            return _verdict(
+                _judge_rewritten(cwd, before_sha, head_sha),
+                f"before {before_sha}, which is not an ancestor of {head_sha}",
+                "the push is not a fast-forward of before, so a raise needs its own "
+                "fast-forward push carrying its Budget-Raise declaration")
+        window_base, label = before_sha, f"base {before_sha}"
     else:
         if not base:
             raise ValueError("a pull_request run needs the base revision "
                              "(DOCS_HUB_BASE_SHA)")
         window_base = merge_base(cwd, resolve_commit(cwd, base), head_sha)
-        label = ("merge base", window_base)
-    findings = _judge(cwd, window_base, head_sha)
-    if findings:
-        return 1, [*findings,
-                   f"budget-raise: {len(findings)} relaxation(s) against "
-                   f"{label[0]} {label[1]}; the budget may only tighten"]
-    return 0, [f"budget-raise: {DOCUMENT} not relaxed against {label[0]} "
-               f"{label[1]} — ok"]
+        label = f"merge base {window_base}"
+    return _verdict(_judge(cwd, window_base, head_sha), label)
 
 
 def main(argv: list[str] | None = None) -> int:
