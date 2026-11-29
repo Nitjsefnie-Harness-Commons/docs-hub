@@ -439,7 +439,8 @@
       "tests/test_budget_raise_push.py": [
         2.61,
         4.22,
-        6.45
+        6.45,
+        8.32
       ],
       "tests/test_budget_raise_rebaseline.py": [
         14.37,
@@ -533,7 +534,8 @@
         0.17
       ],
       "tests/test_speed_paired.py": [
-        0.32
+        0.32,
+        1.48
       ],
       "tests/test_speed_paired_edges.py": [
         0.08
@@ -595,7 +597,8 @@
       ],
       "tests/test_budget_raise_push.py": [
         3.58,
-        2.48
+        2.48,
+        8.53
       ],
       "tests/test_budget_raise_rebaseline.py": [
         18.59,
