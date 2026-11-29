@@ -54,13 +54,14 @@ _consume_declaration = _CHAIN.consume_declaration
 _declaration_mismatch = _CHAIN.declaration_mismatch
 _ZERO = "0" * 40
 _FULL_SHA = re.compile(r"[0-9a-f]{40}")
+_FETCH_TIMEOUT = 120
 _WALK_EVENTS = ("pull_request", "push")
 
 
-def _git(cwd: Path, args: list[str]) -> subprocess.CompletedProcess:
+def _git(cwd: Path, args: list[str], timeout: float | None = None) -> subprocess.CompletedProcess:
     # Every caller inspects the returncode.
     return subprocess.run(  # pylint: disable=subprocess-run-check
-        ["git", *args], cwd=str(cwd), capture_output=True, text=True)
+        ["git", *args], cwd=str(cwd), capture_output=True, text=True, timeout=timeout)
 
 
 def require_full_history(cwd: Path) -> None:
@@ -95,14 +96,17 @@ def resolve_pushed(cwd: Path, rev: str) -> str:
     except ValueError:
         if not _FULL_SHA.fullmatch(rev):
             raise
-    # No depth flag: a shallow boundary would make merge-base wrong.
-    fetch = _git(cwd, ["fetch", "--no-tags", "--quiet", "--end-of-options", "origin", rev])
+    try:  # No depth flag: a shallow boundary would make merge-base wrong.
+        fetch = _git(cwd, ["fetch", "--no-tags", "--quiet", "--end-of-options", "origin", rev],
+                     timeout=_FETCH_TIMEOUT)
+        why = f"exit {fetch.returncode}: {fetch.stderr.strip()}"
+    except subprocess.TimeoutExpired:
+        why = f"no answer within {_FETCH_TIMEOUT} s"
     try:
         return resolve_commit(cwd, rev)
     except ValueError:
-        raise ValueError(
-            f"unknown revision: {rev}; fetching it from origin did not supply it "
-            f"(exit {fetch.returncode}: {fetch.stderr.strip()})") from None
+        raise ValueError(f"unknown revision: {rev}; fetching it from origin did not "
+                         f"supply it ({why})") from None
 
 
 def merge_base(cwd: Path, base: str, head: str) -> str:
@@ -317,8 +321,8 @@ def _sanctioned(cwd: Path, commits: dict[str, list[str]],
     return accepted, findings
 
 
-def _relaxations(base: object, head: object,
-                 sanctioned: dict[str, list[tuple]]) -> list[str]:
+def _relaxations(base: object, head: object, sanctioned: dict[str, list[tuple]],
+                 toolchain_why: str = "changed without a budget-only commit") -> list[str]:
     # pylint: disable=too-many-branches
 
     """Findings for a head document that relaxes the base's; a budget
@@ -347,9 +351,7 @@ def _relaxations(base: object, head: object,
         was = before[key]
         if _under(key, "toolchain"):
             if was != now and (was, now) not in sanctioned.get(key, []):
-                findings.append(_finding(
-                    DOCUMENT, key, was, now,
-                    "changed without a budget-only commit"))
+                findings.append(_finding(DOCUMENT, key, was, now, toolchain_why))
             continue
         if key == "counter" and was == now:
             continue
@@ -396,7 +398,7 @@ def _judge_rewritten(cwd: Path, before_sha: str, head_sha: str) -> list[str]:
     """Every relaxation of head's document against before's; a rewritten
     history has no reviewed window, so no declaration sanctions a raise."""
     base, head = (read_document(cwd, sha, DOCUMENT) for sha in (before_sha, head_sha))
-    findings = _relaxations(base, head, {})
+    findings = _relaxations(base, head, {}, "changed on a push that is not a fast-forward")
     if base is None or head is None:
         return findings
     before, after = _CHAIN.normalized(leaves(base)), _CHAIN.normalized(leaves(head))
