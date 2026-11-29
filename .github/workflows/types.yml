@@ -42,7 +42,7 @@ jobs:
         # without them installed pyright reports unresolved imports and then
         # treats every value that came from them as Unknown.
         run: |
-          pip install -r requirements.txt
+          pip install --require-hashes --only-binary=:all: --retries 8 --timeout 60 -r requirements.txt
           pip install --require-hashes -r requirements-dev.txt
 
       - name: pyright

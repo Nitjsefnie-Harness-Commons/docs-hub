@@ -12,8 +12,7 @@
 
 version: 2
 updates:
-  # requirements-dev.txt and requirements-speed.txt are pinned;
-  # requirements.txt is unpinned, so Dependabot leaves it alone.
+  # Every requirements manifest here is hash-pinned, requirements.txt included.
   - package-ecosystem: pip
     directory: "/"
     schedule:
@@ -27,7 +26,7 @@ updates:
       include: scope
     groups:
       # Every manifest's version updates, one weekly PR, one speed rebaseline.
-      version-updates:
+      pip:
         patterns:
           - "*"
 
@@ -64,12 +63,12 @@ updates:
       # Group every action bump into one pull request. github/codeql-action's
       # init and analyze steps are separate dependencies that must stay on one
       # version: a bump of only one of them leaves the analyze checks failing.
-      version-updates:
+      github-actions:
         patterns:
           - "*"
       # A group without applies-to covers version updates only (GitHub
       # Dependabot docs), so security updates need their own group.
-      security-updates:
+      github-actions-security:
         applies-to: security-updates
         patterns:
           - "*"

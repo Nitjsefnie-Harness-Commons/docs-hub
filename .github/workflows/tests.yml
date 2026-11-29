@@ -64,7 +64,7 @@ jobs:
 
   plan:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
@@ -156,7 +156,9 @@ jobs:
           path: ${{ steps.apt.outputs.evidence }}
 
       - name: Install dependencies
-        run: python -m pip install -r requirements.txt
+        run: >-
+          python -m pip install --require-hashes --only-binary=:all:
+          --retries 8 --timeout 60 -r requirements.txt
 
       - name: Run the suite
         env:
@@ -200,7 +202,9 @@ jobs:
           cache-dependency-path: requirements.txt
 
       - name: Install dependencies
-        run: python -m pip install -r requirements.txt
+        run: >-
+          python -m pip install --require-hashes --only-binary=:all:
+          --retries 8 --timeout 60 -r requirements.txt
 
       - name: Run the portable tests
         # Unsharded: no test selected exits 5, so an emptied marker fails the job.
