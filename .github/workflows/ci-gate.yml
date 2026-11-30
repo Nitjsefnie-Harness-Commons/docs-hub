@@ -4,8 +4,8 @@ name: ci gate
 # name, and a path-filtered gate never starts on a docs-only change. No
 # classify job: every leg runs on every commit by choice.
 #
-# Callees leave push and pull_request to this file, except size-baseline;
-# the rest keep only workflow_call, their crons and workflow_dispatch.
+# Callees but size-baseline and audit leave push and pull_request to this
+# file; the rest keep only workflow_call, crons and workflow_dispatch.
 #
 # The fold fails closed on any result but success and names every offending
 # leg. Its one narrowing: base-freshness is PR-only by design, so its skip
