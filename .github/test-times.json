@@ -551,7 +551,8 @@
         0.16
       ],
       "tests/test_storage_security.py": [
-        0.26
+        0.26,
+        1.97
       ],
       "tests/test_tag_waiter.py": [
         13.28,
