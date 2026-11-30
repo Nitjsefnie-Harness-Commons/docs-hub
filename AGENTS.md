@@ -88,9 +88,9 @@ tests on Windows, macOS and Linux with 3.14 and 3.15, and the
 `Nitjsefnie-Actions/test-ratchet` with coverage measured),
 `lint` (pycodestyle, pylint), `types` (pyright over `backend/`), `eslint`
 (over `public/` and the JavaScript tests in `tests/`), `audit`
-(pip-audit, npm audit), `codeql`, `size-baseline` (the tracked-file
+(pip-audit), `codeql`, `size-baseline` (the tracked-file
 line-count ratchet), `actionlint` (actionlint + zizmor),
-`secrets` (gitleaks), and `speed` (this head's Cachegrind instruction
+`secrets` (gitleaks, npm audit), and `speed` (this head's Cachegrind instruction
 counts, taken inside the digest-pinned image `docker/speed/Dockerfile`
 names, against `.github/speed-budget.json` with a recorded toolchain,
 or, on a toolchain mismatch, against the base commit measured in the
