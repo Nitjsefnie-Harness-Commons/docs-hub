@@ -11,10 +11,6 @@
     2057,
     3449
   ],
-  ".github/workflows/audit.yml": [
-    2842,
-    5012
-  ],
   ".github/workflows/ci-gate.yml": [
     1014,
     4377
