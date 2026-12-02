@@ -133,37 +133,50 @@ def test_the_workflow_acts_only_on_a_failed_gate_run() -> None:
     assert step["env"]["GH_TOKEN"] == "${{ github.token }}" and "${{" not in step["run"]
 
 
-_URL = "repos/o/r/actions/runs/4242/attempts/2/jobs"
+_URL, _RUNS = "repos/o/r/actions/runs/4242/attempts/2/jobs", "repos/o/r/actions/workflows/77/runs"
 _EVENT = {"${{ github.token }}": "t", "${{ github.repository }}": "o/r",
           "${{ github.event.workflow_run.id }}": "4242",
-          "${{ github.event.workflow_run.run_attempt }}": "2"}
+          "${{ github.event.workflow_run.run_attempt }}": "2",
+          "${{ github.event.workflow_run.head_branch }}": "feat/x",
+          "${{ github.event.workflow_run.head_repository.full_name }}": "f/r",
+          "${{ github.event.workflow_run.workflow_id }}": "77"}
 _GH = """#!/usr/bin/env python3
-import os, sys
+import os, subprocess, sys
 args = sys.argv[1:]
 with open(os.environ["STUB_LOG"], "a", encoding="utf-8") as log:
     print(*args, file=log)
 if args[:2] == ["run", "rerun"]:
     sys.exit(0)
-fresh = "Cache-Control: no-cache"
-known = {"api", "-H", "--header", "--paginate", fresh, os.environ["STUB_URL"]}
-if args[0] != "api" or set(args) - known or fresh not in args or "STUB_FAIL" in os.environ:
-    sys.exit("stand-in gh refused: " + " ".join(args))
-pages = os.environ["STUB_PAGES"].splitlines()
-print("".join(pages if "--paginate" in args else pages[:1]))
+fresh, jq = "Cache-Control: no-cache", args[args.index("--jq") + 1] if "--jq" in args else ""
+rest = set(args) - {"api", "-H", "--header", fresh, "-X", "--method", "-f", "-F", "--jq", jq}
+if args[0] == "api" and fresh in args and os.environ["STUB_FAIL"] not in args:
+    if rest == {"GET", *os.environ["STUB_QUERY"].split()}:
+        sys.exit(subprocess.run(["jq", "-r", jq], input=os.environ["STUB_RUNS"], check=False,
+                                text=True).returncode)
+    if rest - {"--paginate"} == {os.environ["STUB_URL"]} and not jq:
+        pages = os.environ["STUB_PAGES"].splitlines()
+        sys.exit(print("".join(pages if "--paginate" in args else pages[:1])))
+sys.exit("stand-in gh refused: " + " ".join(args))
 """
-STEP_ROWS = {  # pages gh serves (None: gh fails; an int: the module's exit), conclusion, outcome
-    "re-run": (([GREEN, FOLDED], [STARVED]), "failure", "rerun"),
+_SPLIT = ([GREEN, FOLDED], [STARVED])
+STEP_ROWS = {  # pages gh serves (None: gh fails; an int: the module's exit), conclusion,
+    # outcome, event, the head fork's runs below a newer base-repo run (None: the read fails)
+    "re-run": (_SPLIT, "failure", "rerun"),
     "a test failed": (([*BASE, _job("suites", "failure")],), "failure", "done"),
     "the run succeeded": ((BASE,), "success", "done"),
     "no listing": ((), "failure", "red"),
     "the listing failed": (None, "failure", "red"),
     "module exit 1": (1, "failure", "red"),
+    "a newer run of the branch": (_SPLIT, "failure", "skip", "workflow_dispatch", [4343, 4242]),
+    "a master push": (_SPLIT, "failure", "rerun", "push", [4343]),
+    "the runs read failed": (_SPLIT, "failure", "red", "pull_request", None),
+    "the run unlisted": (_SPLIT, "failure", "red", "pull_request", []),
 }
 
 
 @pytest.mark.parametrize("row", STEP_ROWS.values(), ids=STEP_ROWS.keys())
 def test_the_workflow_step(tmp_path: Path, row: tuple) -> None:
-    pages, conclusion, outcome = row
+    pages, conclusion, outcome, kind, runs = (*row, "pull_request", [4242])[:5]
     step = _rerun_workflow()[2]
     workspace, poison = _SCRIPT.parents[2], tmp_path / "poison"
     if isinstance(pages, int):
@@ -177,17 +190,24 @@ def test_the_workflow_step(tmp_path: Path, row: tuple) -> None:
     (tmp_path / "gh").chmod(0o755)
     (tmp_path / "step.sh").write_text(step["run"], encoding="utf-8")
     served, event = pages or (), {**_EVENT, "${{ github.event.workflow_run.conclusion }}":
-                                  conclusion}
+                                  conclusion, "${{ github.event.workflow_run.event }}": kind}
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(("DOCS_HUB_", "STUB_"))}
     env.update({name: event[value] for name, value in step["env"].items()},
                PATH=f"{tmp_path}{os.pathsep}{env['PATH']}", RUNNER_TEMP=str(tmp_path),
                GITHUB_WORKSPACE=str(workspace), PYTHONPATH=str(poison), STUB_URL=_URL,
-               STUB_LOG=str(tmp_path / "gh.log"), **({"STUB_FAIL": "1"} if pages is None else {}),
+               STUB_LOG=str(tmp_path / "gh.log"),
+               STUB_FAIL=_URL if pages is None else _RUNS if runs is None else "",
+               STUB_QUERY=f"{_RUNS} event={kind} branch=feat/x per_page=100",
+               STUB_RUNS=json.dumps({"workflow_runs": [
+                   {"id": run, "head_repository": {"full_name": "o/r" if run == 9 else "f/r"}}
+                   for run in [9, *(runs or ())]]}),
                STUB_PAGES="\n".join(_pages([{**j, "run_attempt": 2} for j in page],
                                            total=sum(map(len, served))) for page in served))
     done = subprocess.run(["bash", "-e", str(tmp_path / "step.sh")], cwd=tmp_path, env=env,
                           capture_output=True, text=True, timeout=30, check=False)
     calls = (tmp_path / "gh.log").read_text(encoding="utf-8").splitlines()
     assert (done.returncode, calls[0].split()[0]) == (int(outcome == "red"), "api"), done.stderr
-    assert calls[1:] == (["run rerun 4242 --failed --repo o/r"] if outcome == "rerun" else [])
+    assert [call for call in calls if call.startswith("run ")] == (
+        ["run rerun 4242 --failed --repo o/r"] if outcome == "rerun" else [])
+    assert (outcome == "skip") == ("run 4343 is newer" in done.stdout)
