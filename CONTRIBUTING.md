@@ -343,6 +343,26 @@ dispatched. Neither runs on a pull request; there is nothing to run locally.
 The `claim` workflow is not a gate either: it answers `/claim`, `/unclaim`
 and `/release` comments on issues and blocks nothing.
 
+The `rerun unacquired` workflow is not a gate either. When a `ci gate` run
+completes as a failure on its first or second attempt, it lists that
+attempt's jobs (every page, uncached) and asks
+`scripts/ci/rerun_unacquired.py`, taken from `master` and run under
+`python3 -I`, whether every failure is a job no hosted runner took
+(cancelled with no runner and no steps) or the `aggregate` fold failing
+only at its verdict step. Only that verdict re-runs the run's failed jobs
+(`gh run rerun --failed`); a real test or gate failure, a job cancelled
+after a runner took it, a timed-out job or a run that did not fail is left
+alone, and a listing or verdict it cannot get fails its own job red. The
+re-run is requested with `GITHUB_TOKEN` and fires `workflow_run` listeners,
+this one included, so the third attempt is never re-run automatically. One
+shape it cannot tell apart from a starved runner: `tests.yml` keeps its own
+concurrency group (event and ref, cancelling in progress) and also runs on a
+manual dispatch, so a manual `tests` dispatch on a branch while a manually
+dispatched `ci gate` run is queued there may cancel that run's not-yet-started
+test jobs into the same shape, and they are re-run as well; low reach, not
+verified live. There is nothing to run locally beyond
+`tests/test_rerun_unacquired.py`.
+
 The `pr gate` workflow is not a gate leg either. On a non-draft pull
 request whose author is not a bot, it checks the description against the
 pull request template, the referenced issues against their assignees, the
