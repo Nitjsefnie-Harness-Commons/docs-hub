@@ -132,9 +132,11 @@ load-bearing — a tag pushed with `GITHUB_TOKEN` triggers no workflow at all.
 failure on its first or second attempt, it lists that attempt's jobs and runs
 `gh run rerun --failed` only when `scripts/ci/rerun_unacquired.py`, run from
 `master`, finds every failure to be a job no hosted runner took (cancelled,
-no runner, no steps) or the `aggregate` fold reporting it. Its
-`GITHUB_TOKEN` re-run fires the workflow again, so the third-attempt cap ends
-the chain; a listing or verdict it cannot get fails its own job red.
+no runner, no steps) or the `aggregate` fold reporting it and, for any run
+but a push, no newer `ci gate` run of the same event, branch and head
+repository exists. Its `GITHUB_TOKEN` re-run fires the workflow again, so
+the third-attempt cap ends the chain; a listing or verdict it cannot get
+fails its own job red.
 
 ## Conventions
 
