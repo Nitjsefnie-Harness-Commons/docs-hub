@@ -134,9 +134,10 @@ failure on its first or second attempt, it lists that attempt's jobs and runs
 `master`, finds every failure to be a job no hosted runner took (cancelled,
 no runner, no steps) or the `aggregate` fold reporting it and, for any run
 but a push, no newer `ci gate` run of the same event, branch and head
-repository exists. Its `GITHUB_TOKEN` re-run fires the workflow again, so
-the third-attempt cap ends the chain; a listing or verdict it cannot get
-fails its own job red.
+repository exists. Its `GITHUB_TOKEN` re-run can fire the workflow again,
+and the attempt cap keeps a third attempt from being re-run; a re-run past
+GitHub's documented three-level `workflow_run` chain limit may not fire it
+at all. A listing or verdict it cannot get fails its own job red.
 
 ## Conventions
 
