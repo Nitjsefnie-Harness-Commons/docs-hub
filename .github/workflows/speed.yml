@@ -81,21 +81,21 @@ jobs:
           echo "evidence=$EVIDENCE" >> "$GITHUB_OUTPUT"
           cat > /etc/apt/sources.list.d/debian.sources <<'EOF'
           Types: deb
-          URIs: https://snapshot.debian.org/archive/debian/20261020T213255Z
+          URIs: https://snapshot.debian.org/archive/debian/20261123T000000Z
           Suites: trixie trixie-updates
           Components: main
           Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
           Check-Valid-Until: no
 
           Types: deb
-          URIs: https://snapshot.debian.org/archive/debian-security/20261020T213255Z
+          URIs: https://snapshot.debian.org/archive/debian-security/20261123T000000Z
           Suites: trixie-security
           Components: main
           Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
           Check-Valid-Until: no
           EOF
           python3 scripts/ci/bounded_apt.py --budget 120 --evidence "$EVIDENCE/update" -- apt-get update --error-on=any -o Acquire::Retries=0 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
-          python3 scripts/ci/bounded_apt.py --budget 420 --evidence "$EVIDENCE/install" -- apt-get install -o Acquire::Retries=0 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -y --no-install-recommends git postgresql-client valgrind=1:3.24.0-3 libc6-dbg=2.41-12+deb13u4
+          python3 scripts/ci/bounded_apt.py --budget 420 --evidence "$EVIDENCE/install" -- apt-get install -o Acquire::Retries=0 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -y --no-install-recommends git postgresql-client valgrind=1:3.24.0-3 libc6-dbg=2.41-12+deb13u5
           # The runner owns the workspace; git runs as root.
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
