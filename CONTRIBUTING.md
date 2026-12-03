@@ -352,7 +352,10 @@ attempt's jobs (every page, uncached) and asks
 only at its verdict step. Only that verdict re-runs the run's failed jobs
 (`gh run rerun --failed`); a real test or gate failure, a job cancelled
 after a runner took it, a timed-out job or a run that did not fail is left
-alone, and a listing or verdict it cannot get fails its own job red. The
+alone, and a listing or verdict it cannot get fails its own job red. A run
+from any event but a push is also left alone once a newer `ci gate` run of
+the same event, branch and head repository exists: the re-run would join
+`ci gate`'s ref-keyed concurrency group and cancel that newer run. The
 re-run is requested with `GITHUB_TOKEN` and fires `workflow_run` listeners,
 this one included, so the third attempt is never re-run automatically. One
 shape it cannot tell apart from a starved runner: `tests.yml` keeps its own
