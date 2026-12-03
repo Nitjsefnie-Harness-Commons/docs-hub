@@ -89,6 +89,9 @@
       "tests/test_render.py": [
         0.0
       ],
+      "tests/test_rerun_unacquired.py": [
+        0.0
+      ],
       "tests/test_schema.py": [
         0.0
       ],
@@ -223,6 +226,9 @@
       "tests/test_render.py": [
         0.0
       ],
+      "tests/test_rerun_unacquired.py": [
+        0.0
+      ],
       "tests/test_schema.py": [
         0.0
       ],
@@ -355,6 +361,9 @@
         0.0
       ],
       "tests/test_render.py": [
+        0.0
+      ],
+      "tests/test_rerun_unacquired.py": [
         0.0
       ],
       "tests/test_schema.py": [
@@ -508,6 +517,9 @@
       "tests/test_render.py": [
         0.11
       ],
+      "tests/test_rerun_unacquired.py": [
+        1.92
+      ],
       "tests/test_schema.py": [
         0.01
       ],
@@ -642,7 +654,8 @@
         10.82
       ],
       "tests/test_privacy.py": [
-        0.25
+        0.25,
+        1.31
       ],
       "tests/test_public.py": [
         0.31
@@ -662,6 +675,9 @@
       ],
       "tests/test_render.py": [
         0.04
+      ],
+      "tests/test_rerun_unacquired.py": [
+        2.11
       ],
       "tests/test_schema.py": [
         0.0
@@ -800,6 +816,9 @@
       "tests/test_render.py": [
         0.0
       ],
+      "tests/test_rerun_unacquired.py": [
+        0.0
+      ],
       "tests/test_schema.py": [
         0.0
       ],
@@ -934,6 +953,9 @@
       "tests/test_render.py": [
         0.0
       ],
+      "tests/test_rerun_unacquired.py": [
+        0.0
+      ],
       "tests/test_schema.py": [
         0.0
       ],
@@ -1066,6 +1088,9 @@
         0.0
       ],
       "tests/test_render.py": [
+        0.0
+      ],
+      "tests/test_rerun_unacquired.py": [
         0.0
       ],
       "tests/test_schema.py": [
