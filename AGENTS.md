@@ -128,6 +128,17 @@ waits for all other reported checks to finish without failure, pushes
 re-runs the suite and publishes the wheel plus `SHA256SUMS`. The dispatch is
 load-bearing — a tag pushed with `GITHUB_TOKEN` triggers no workflow at all.
 
+`rerun unacquired` is not a gate either: when a `ci gate` run completes as a
+failure on its first or second attempt, it lists that attempt's jobs and runs
+`gh run rerun --failed` only when `scripts/ci/rerun_unacquired.py`, run from
+`master`, finds every failure to be a job no hosted runner took (cancelled,
+no runner, no steps) or the `aggregate` fold reporting it and, for any run
+but a push, no newer `ci gate` run of the same event, branch and head
+repository exists. Its `GITHUB_TOKEN` re-run can fire the workflow again,
+and the attempt cap keeps a third attempt from being re-run; a re-run past
+GitHub's documented three-level `workflow_run` chain limit may not fire it
+at all. A listing or verdict it cannot get fails its own job red.
+
 ## Conventions
 
 - TDD: write the failing test first, then the minimal implementation.

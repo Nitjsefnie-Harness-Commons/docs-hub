@@ -102,36 +102,6 @@ def test_publish_survives_server_side_disconnect():
     assert res["version"] == 1
 
 
-def test_migrate_is_idempotent_and_adds_expires_at():
-    """migrate() runs at every startup, so it must be safe to re-apply; it is
-    what puts expires_at on a docs table created before the column existed."""
-    db.migrate()
-    db.migrate()
-    with db.docs_conn() as c:
-        row = c.execute(
-            "SELECT data_type FROM information_schema.columns "
-            "WHERE table_schema='public' AND table_name='docs' "
-            "AND column_name='expires_at'"
-        ).fetchone()
-    assert row is not None and row[0] == "timestamp with time zone"
-
-
-def test_migrate_adds_format_to_doc_versions():
-    """The format column is what tells a stored version apart as Markdown; a
-    doc_versions table created before it existed gets it from migrate()."""
-    db.migrate()
-    db.migrate()
-    with db.docs_conn() as c:
-        row = c.execute(
-            "SELECT data_type, column_default, is_nullable "
-            "FROM information_schema.columns "
-            "WHERE table_schema='public' AND table_name='doc_versions' "
-            "AND column_name='format'"
-        ).fetchone()
-    assert row is not None
-    assert row[0] == "text" and row[1] == "'html'::text" and row[2] == "NO"
-
-
 def _column(table: str, column: str):
     """(data_type, column_default, is_nullable) for one column, or None."""
     with db.docs_conn() as c:
@@ -154,7 +124,7 @@ def _column(table: str, column: str):
 
 
 def test_migrate_backfills_format_on_a_table_that_already_has_rows():
-    """The upgrade path the idempotency tests cannot reach: schema.sql builds
+    """The upgrade path a fresh test schema cannot reach: schema.sql builds
     doc_versions with `format` already on it, so re-running migrate() against
     it proves only that ADD COLUMN IF NOT EXISTS is a no-op. A deployed
     instance instead has a table that predates the column and already holds

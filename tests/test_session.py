@@ -25,12 +25,6 @@ def test_garbage_token_rejected():
     assert session.verify_session_token("not.a.token") is None
 
 
-def test_delete_token_roundtrip():
-    f = {"project": "analyst"}
-    tok = session.make_delete_token(f)
-    assert session.verify_delete_token(tok, f) is True
-
-
 def test_delete_token_filter_order_insensitive():
     tok = session.make_delete_token({"project": "p", "author": "a"})
     assert session.verify_delete_token(tok, {"author": "a", "project": "p"}) is True

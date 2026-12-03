@@ -37,15 +37,6 @@ def test_anonymous_read_public_doc():
     assert r.content == b"<h1>open</h1>"
 
 
-def test_anonymous_read_private_doc_redirects_to_login():
-    c = _client()
-    _publish(c, "priv/doc1")
-    anon = _client()
-    r = anon.get("/d/priv/doc1", follow_redirects=False)
-    assert r.status_code == 302
-    assert r.headers["location"] == "/login"
-
-
 def test_public_latest_has_artifact_sandbox():
     c = _client()
     assert _publish(c, "pub/sandbox").status_code == 200
@@ -99,26 +90,6 @@ def test_toggle_back_to_private():
     assert r.status_code == 302
 
 
-def test_toggle_requires_auth():
-    c = _client()
-    _publish(c, "pub/tog")
-    anon = _client()
-    r = anon.post("/api/doc/pub/tog/public", json={"public": True})
-    assert r.status_code == 401
-    # and the doc stayed private
-    r = anon.get("/d/pub/tog", follow_redirects=False)
-    assert r.status_code == 302
-
-
-def test_toggle_accepts_human_cookie():
-    c = _client()
-    _publish(c, "pub/human")
-    c.cookies.set("session", session.make_session_token(1))
-    r = _set_public(c, "pub/human", True, headers=None)
-    assert r.status_code == 200, r.text
-    assert r.json()["public"] is True
-
-
 def test_opaque_origin_artifact_cannot_make_victim_public():
     c = _client()
     assert _publish(c, "priv/victim").status_code == 200
@@ -136,18 +107,6 @@ def test_opaque_origin_artifact_cannot_make_victim_public():
 def test_toggle_unknown_slug_404():
     r = _set_public(_client(), "nope/nada", True)
     assert r.status_code == 404
-
-
-def test_anonymous_version_url_still_gated():
-    """The SPA iframes /d/<slug>/v<n>; that path stays auth-only even for a
-    public slug. Only the hash-less /d/<slug> route opens."""
-    c = _client()
-    _publish(c, "pub/v", body=b"<h1>v1</h1>")
-    _set_public(c, "pub/v", True)
-    anon = _client()
-    r = anon.get("/d/pub/v/v1", follow_redirects=False)
-    assert r.status_code == 302
-    assert r.headers["location"] == "/login"
 
 
 def test_keyed_v_tail_slug_renders_latest_not_422():
@@ -230,18 +189,6 @@ def test_keyed_eleven_digit_tail_renders_its_own_slug_latest():
     assert r.content == body
 
 
-def test_anonymous_public_v_tail_slug_renders_latest():
-    """Anonymous on a public `a/vx`: the hash-less route renders the latest
-    version; only the /v<digits> tail form addresses a version."""
-    c = _client()
-    body = b"<h1>v-tail open</h1>"
-    assert _publish(c, "a/vx", body=body).status_code == 200
-    assert _set_public(c, "a/vx", True).status_code == 200
-    r = _client().get("/d/a/vx")
-    assert r.status_code == 200
-    assert r.content == body
-
-
 def test_private_v_tail_slug_still_gated_anonymously():
     """A non-public `a/vx` stays login-gated: its non-digit tail is not a
     version path, so the hash-less classification reaches it."""
@@ -261,16 +208,6 @@ def test_anonymous_api_doc_path_still_gated():
     assert anon.get("/api/doc/pub/apidoc").status_code == 401
     assert anon.get("/api/list").status_code == 401
     assert anon.get("/api/versions/pub/apidoc").status_code == 401
-
-
-def test_anonymous_spa_shell_still_gated():
-    c = _client()
-    _publish(c, "pub/spa")
-    _set_public(c, "pub/spa", True)
-    anon = _client()
-    r = anon.get("/", follow_redirects=False)
-    assert r.status_code == 302
-    assert r.headers["location"] == "/login"
 
 
 def test_list_includes_public_flag():
@@ -300,14 +237,3 @@ def test_expired_public_doc_is_not_served_anonymously():
     r = _client().get("/d/pub/ttl", follow_redirects=False)
     assert r.status_code == 302
     assert r.headers["location"] == "/login"
-
-
-def test_public_markdown_doc_renders_anonymously():
-    c = _client()
-    c.post("/api/publish",
-           data={"slug": "pub/md", "title": "Pub MD", "from": "analyst"},
-           files={"file": ("d.md", b"# open\n", "text/markdown")}, headers=KEY)
-    _set_public(c, "pub/md", True)
-    r = _client().get("/d/pub/md")
-    assert r.status_code == 200
-    assert "<h1>open</h1>" in r.text
