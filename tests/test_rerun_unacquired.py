@@ -2,9 +2,9 @@
 and the rerun-unacquired workflow step that acts on its verdict."""
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
+import runpy
 import subprocess
 import sys
 from pathlib import Path
@@ -12,13 +12,14 @@ from pathlib import Path
 import pytest
 import yaml
 
-_SCRIPT = Path(__file__).resolve().parents[1] / "scripts/ci/rerun_unacquired.py"
-_SPEC = importlib.util.spec_from_file_location("rerun_unacquired", _SCRIPT)
-assert _SPEC is not None and _SPEC.loader is not None
-_MODULE = importlib.util.module_from_spec(_SPEC)
-_SPEC.loader.exec_module(_MODULE)
-_GATE = yaml.safe_load((_SCRIPT.parents[2] / ".github/workflows/ci-gate.yml").read_text("utf-8"))
+_ROOT = Path(__file__).resolve().parents[1]
+_SCRIPT = _ROOT / "scripts/ci/rerun_unacquired.py"
+_MAIN = runpy.run_path(str(_SCRIPT))["main"]
+_GATE, _FLOW = (yaml.safe_load((_ROOT / ".github/workflows" / name).read_text("utf-8"))
+                for name in ("ci-gate.yml", "rerun-unacquired.yml"))
 [_FOLD] = [step["name"] for step in _GATE["jobs"]["aggregate"]["steps"]]
+[_JOB] = _FLOW["jobs"].values()
+[_STEP] = [step for step in _JOB["steps"] if "run" in step]
 RERUN, NO, UNDECIDED, MAC = 3, 0, 2, "tests / portable (macos-15, 3.14)"
 
 
@@ -88,8 +89,8 @@ def test_the_decision(tmp_path: Path, capsys: pytest.CaptureFixture[str], row: t
     text = jobs if isinstance(jobs, str) else _pages([{**j, "run_attempt": attempt} for j in jobs])
     (tmp_path / "jobs.json").write_text(text, encoding="utf-8")
     try:
-        code = _MODULE.main(["--conclusion", conclusion, "--attempt", str(attempt),
-                             "--jobs", str(tmp_path / "jobs.json")])
+        code = _MAIN(["--conclusion", conclusion, "--attempt", str(attempt),
+                      "--jobs", str(tmp_path / "jobs.json")])
     except SystemExit as stop:
         code = stop.code
     out, err = capsys.readouterr()
@@ -109,37 +110,25 @@ def test_the_script_runs_isolated(tmp_path: Path) -> None:
     assert done.stdout == f"rerun-unacquired: rerun: {TOOK}\n"
 
 
-def _rerun_workflow() -> tuple[dict, dict, dict]:
-    path = _SCRIPT.parents[2] / ".github/workflows/rerun-unacquired.yml"
-    workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
-    [job] = workflow["jobs"].values()
-    [step] = [step for step in job["steps"] if "run" in step]
-    return workflow, job, step
-
-
 def test_the_workflow_acts_only_on_a_failed_gate_run() -> None:
-    workflow, job, step = _rerun_workflow()
     # PyYAML reads the unquoted `on` key as True.
-    assert workflow[True] == {"workflow_run": {"workflows": [_GATE["name"]],
-                                               "types": ["completed"]}}
-    assert (workflow["permissions"], workflow["concurrency"]) == ({}, {
+    assert _FLOW[True] == {"workflow_run": {"workflows": [_GATE["name"]], "types": ["completed"]}}
+    assert (_FLOW["permissions"], _FLOW["concurrency"]) == ({}, {
         "group": "rerun-unacquired-${{ github.event.workflow_run.id }}",
         "cancel-in-progress": False})
-    assert job["permissions"] == {"actions": "write", "contents": "read"}
-    assert 0 < job["timeout-minutes"] <= 10
-    assert sorted(part.strip() for part in job["if"].split("&&")) == [
+    assert _JOB["permissions"] == {"actions": "write", "contents": "read"}
+    assert 0 < _JOB["timeout-minutes"] <= 10
+    assert sorted(part.strip() for part in _JOB["if"].split("&&")) == [
         "github.event.workflow_run.conclusion == 'failure'",
         "github.event.workflow_run.run_attempt < 3"]
-    assert step["env"]["GH_TOKEN"] == "${{ github.token }}" and "${{" not in step["run"]
+    assert _STEP["env"]["GH_TOKEN"] == "${{ github.token }}" and "${{" not in _STEP["run"]
 
 
 _URL, _RUNS = "repos/o/r/actions/runs/4242/attempts/2/jobs", "repos/o/r/actions/workflows/77/runs"
-_EVENT = {"${{ github.token }}": "t", "${{ github.repository }}": "o/r",
-          "${{ github.event.workflow_run.id }}": "4242",
-          "${{ github.event.workflow_run.run_attempt }}": "2",
-          "${{ github.event.workflow_run.head_branch }}": "feat/x",
-          "${{ github.event.workflow_run.head_repository.full_name }}": "f/r",
-          "${{ github.event.workflow_run.workflow_id }}": "77"}
+_EVENT = {"${{ github.token }}": "t", "${{ github.repository }}": "o/r"} | {
+    "${{ github.event.workflow_run." + key + " }}": value for key, value in [
+        ("id", "4242"), ("run_attempt", "2"), ("head_branch", "feat/x"),
+        ("head_repository.full_name", "f/r"), ("workflow_id", "77")]}
 _GH = """#!/usr/bin/env python3
 import os, subprocess, sys
 args = sys.argv[1:]
@@ -177,25 +166,22 @@ STEP_ROWS = {  # pages gh serves (None: gh fails; an int: the module's exit), co
 @pytest.mark.parametrize("row", STEP_ROWS.values(), ids=STEP_ROWS.keys())
 def test_the_workflow_step(tmp_path: Path, row: tuple) -> None:
     pages, conclusion, outcome, kind, runs = (*row, "pull_request", [4242])[:5]
-    step = _rerun_workflow()[2]
-    workspace, poison = _SCRIPT.parents[2], tmp_path / "poison"
+    workspace = _ROOT
     if isinstance(pages, int):
         (tmp_path / "scripts/ci").mkdir(parents=True)
-        (tmp_path / _SCRIPT.relative_to(workspace)).write_text(f"raise SystemExit({pages})\n",
-                                                               encoding="utf-8")
+        (tmp_path / _SCRIPT.relative_to(_ROOT)).write_text(f"raise SystemExit({pages})\n",
+                                                           encoding="utf-8")
         workspace, pages = tmp_path, ()
-    poison.mkdir()
-    (poison / "json.py").write_text("raise RuntimeError('not isolated')\n", encoding="utf-8")
+    (tmp_path / "json.py").write_text("raise RuntimeError('not isolated')\n", encoding="utf-8")
     (tmp_path / "gh").write_text(_GH, encoding="utf-8")
     (tmp_path / "gh").chmod(0o755)
-    (tmp_path / "step.sh").write_text(step["run"], encoding="utf-8")
     served, event = pages or (), {**_EVENT, "${{ github.event.workflow_run.conclusion }}":
                                   conclusion, "${{ github.event.workflow_run.event }}": kind}
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(("DOCS_HUB_", "STUB_"))}
-    env.update({name: event[value] for name, value in step["env"].items()},
+    env.update({name: event[value] for name, value in _STEP["env"].items()},
                PATH=f"{tmp_path}{os.pathsep}{env['PATH']}", RUNNER_TEMP=str(tmp_path),
-               GITHUB_WORKSPACE=str(workspace), PYTHONPATH=str(poison), STUB_URL=_URL,
+               GITHUB_WORKSPACE=str(workspace), PYTHONPATH=str(tmp_path), STUB_URL=_URL,
                STUB_LOG=str(tmp_path / "gh.log"),
                STUB_FAIL=_URL if pages is None else _RUNS if runs is None else "",
                STUB_QUERY=f"{_RUNS} event={kind} branch=feat/x per_page=100",
@@ -204,7 +190,7 @@ def test_the_workflow_step(tmp_path: Path, row: tuple) -> None:
                    for run in [9, *(runs or ())]]}),
                STUB_PAGES="\n".join(_pages([{**j, "run_attempt": 2} for j in page],
                                            total=sum(map(len, served))) for page in served))
-    done = subprocess.run(["bash", "-e", str(tmp_path / "step.sh")], cwd=tmp_path, env=env,
+    done = subprocess.run(["bash", "-e", "-c", _STEP["run"]], cwd=tmp_path, env=env,
                           capture_output=True, text=True, timeout=30, check=False)
     calls = (tmp_path / "gh.log").read_text(encoding="utf-8").splitlines()
     assert (done.returncode, calls[0].split()[0]) == (int(outcome == "red"), "api"), done.stderr
