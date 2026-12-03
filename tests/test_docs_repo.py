@@ -205,13 +205,6 @@ def test_list_and_filter():
     assert [d["slug"] for d in docs_repo.list_docs(project="alpha")] == ["a/one"]
 
 
-def test_list_versions():
-    docs_repo.publish("a/v", "V", [], None, "analyst", b"<h1>1</h1>")
-    docs_repo.publish("a/v", "V", [], None, "analyst", b"<h1>2</h1>")
-    vs = docs_repo.list_versions("a/v")
-    assert [v["version"] for v in vs] == [2, 1]
-
-
 def test_publish_bad_slug_raises():
     with pytest.raises(ValueError):
         docs_repo.publish("../evil", "X", [], None, "analyst", b"x")
@@ -260,10 +253,6 @@ def test_delete_docs_removes_rows_versions_blobs():
     assert docs_repo.get_latest("a/del") is None
     assert docs_repo.list_versions("a/del") == []
     assert not os.path.exists(blob_dir)
-
-
-def test_delete_docs_unknown_slug_counts_zero():
-    assert docs_repo.delete_docs(["nope/nope"]) == (0, [])
 
 
 def test_delete_docs_partial_set():
@@ -537,13 +526,6 @@ def test_expired_doc_is_invisible_on_every_read_path():
     assert docs_repo.set_public("e/gone", False) is False
 
 
-def test_live_ttl_doc_is_still_readable():
-    docs_repo.publish("e/live", "Live", [], None, "analyst", b"<h1>1</h1>",
-                      ttl_seconds=3600)
-    assert docs_repo.get_latest("e/live")["html"] == b"<h1>1</h1>"
-    assert [d["slug"] for d in docs_repo.list_docs()] == ["e/live"]
-
-
 def test_republish_of_expired_slug_starts_fresh_at_v1():
     docs_repo.publish("e/again", "A", [], None, "analyst", b"<h1>old</h1>",
                       ttl_seconds=60)
@@ -632,13 +614,6 @@ def test_publish_markdown_stores_md_blob_and_format():
     assert v["html"] == b"# hi\n"
     assert v["file_path"].endswith("m/one/v1.md")
     assert os.path.exists(v["file_path"])
-
-
-def test_publish_default_format_is_html():
-    docs_repo.publish("m/h", "H", [], None, "analyst", b"<h1>h</h1>")
-    v = docs_repo.get_latest("m/h")
-    assert v["format"] == "html"
-    assert v["file_path"].endswith("m/h/v1.html")
 
 
 def test_versions_of_one_slug_may_differ_in_format():

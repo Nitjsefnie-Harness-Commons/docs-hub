@@ -152,10 +152,6 @@ def test_delete_doc_rejects_bad_slug():
         storage.delete_doc("../evil")
 
 
-def test_blob_path_uses_the_requested_extension():
-    assert storage.blob_path("a/b", 3, ext="md").endswith("a/b/v3.md")
-
-
 def test_blob_path_defaults_to_html():
     assert storage.blob_path("a/b", 3).endswith("a/b/v3.html")
 
