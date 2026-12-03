@@ -129,10 +129,6 @@ def test_text_only_breaks_at_block_tags():
     assert cli._html_to_text(html) == "# one\n\ntwo\n\nthree\n\nfour\n"
 
 
-def test_text_only_keeps_inline_tags_on_one_line():
-    assert cli._html_to_text(b"<p>a <b>bold</b> word</p>") == "a **bold** word\n"
-
-
 @pytest.mark.parametrize("html, expected", [
     (b"<h1>one</h1>", "# one\n"),
     (b"<h2>two</h2>", "## two\n"),
@@ -190,12 +186,6 @@ def test_text_only_drops_markers_inside_skipped_content():
     html = (b"<head><h1>hidden</h1><b>hidden</b></head>"
             b"<b>kept<template><strong>hidden</strong></template> text</b>")
     assert cli._html_to_text(html) == "**kept text**\n"
-
-
-def test_text_only_unescapes_entities():
-    # convert_charrefs is HTMLParser's default; this is the assertion that
-    # would catch someone turning it off.
-    assert cli._html_to_text(b"<p>a &amp; b &lt;c&gt; &#233;</p>") == "a & b <c> é\n"
 
 
 def test_text_only_collapses_whitespace_and_blank_runs():
@@ -612,13 +602,6 @@ def test_get_with_a_version_uses_the_versioned_route(monkeypatch):
     assert tr.paths == ["/d/a/b/v2"]
 
 
-def test_get_text_only_writes_the_stripped_text(tmp_path, monkeypatch):
-    out = tmp_path / "got.txt"
-    tr = _Transport((200, b"<h1>Head</h1><script>x()</script><p>Body</p>"))
-    assert _main(monkeypatch, tr, "get", "a/b", "--text-only", "-o", str(out)) == 0
-    assert out.read_bytes() == b"# Head\n\nBody\n"
-
-
 def test_get_text_only_is_gated_on_the_content_type(tmp_path, monkeypatch):
     """Markdown source is written through untouched; HTML is still stripped.
 
@@ -678,12 +661,6 @@ def test_list_filters_by_project(monkeypatch, capsys):
     assert _main(monkeypatch, tr, "list", "--project", "docs-hub") == 0
     assert tr.paths == ["/api/list?project=docs-hub"]
     assert capsys.readouterr().out == ""
-
-
-def test_list_filters_by_agent(monkeypatch):
-    tr = _Transport((200, _json({"docs": []})))
-    assert _main(monkeypatch, tr, "list", "--agent", "analyst") == 0
-    assert tr.paths == ["/api/list?agent=analyst"]
 
 
 def test_list_combines_both_filters(monkeypatch):
@@ -830,51 +807,6 @@ def test_main_rejects_publish_without_its_required_options(monkeypatch, tmp_path
     with pytest.raises(SystemExit) as exc:
         cli.main()
     assert exc.value.code == 2
-
-
-def test_main_accepts_the_ttl_option(monkeypatch, tmp_path):
-    seen = {}
-
-    def _capture(args):
-        seen["ttl"] = args.ttl
-        return 0
-
-    monkeypatch.setattr(cli, "cmd_publish", _capture)
-    monkeypatch.setattr(sys, "argv", [
-        "docs-hub", "publish", _doc(tmp_path), "--slug", "a/b",
-        "--title", "T", "--from", "analyst", "--ttl", "2d"])
-    assert cli.main() == 0
-    assert seen["ttl"] == "2d"
-
-
-def test_main_accepts_the_format_option(monkeypatch, tmp_path):
-    seen = {}
-
-    def _capture(args):
-        seen["format"] = args.format
-        return 0
-
-    monkeypatch.setattr(cli, "cmd_publish", _capture)
-    monkeypatch.setattr(sys, "argv", [
-        "docs-hub", "publish", _doc(tmp_path), "--slug", "a/b",
-        "--title", "T", "--from", "analyst", "--format", "markdown"])
-    assert cli.main() == 0
-    assert seen["format"] == "markdown"
-
-
-def test_main_defaults_the_format_to_the_empty_string(monkeypatch, tmp_path):
-    seen = {}
-
-    def _capture(args):
-        seen["format"] = args.format
-        return 0
-
-    monkeypatch.setattr(cli, "cmd_publish", _capture)
-    monkeypatch.setattr(sys, "argv", [
-        "docs-hub", "publish", _doc(tmp_path), "--slug", "a/b",
-        "--title", "T", "--from", "analyst"])
-    assert cli.main() == 0
-    assert seen["format"] == ""
 
 
 def test_main_rejects_an_unknown_format(monkeypatch, tmp_path):

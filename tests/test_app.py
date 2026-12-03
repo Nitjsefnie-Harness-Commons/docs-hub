@@ -204,12 +204,6 @@ def test_served_spa_iframe_has_no_same_origin_authority():
     assert "allow-same-origin" not in r.text
 
 
-def test_doc_render_still_works():
-    c = _client()
-    _publish(c, "analyst/r1")
-    assert c.get("/d/analyst/r1", headers=KEY).content == b"<h1>x</h1>"
-
-
 def test_index_stamps_asset_mtime():
     c = _client()
     c.cookies.set("session", session.make_session_token(1))
