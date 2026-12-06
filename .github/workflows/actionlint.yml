@@ -71,7 +71,8 @@ jobs:
         # so a hung connection fails in seconds instead of burning the job.
         run: |
           tarball="actionlint_${DOCS_HUB_ACTIONLINT_VERSION:-${ACTIONLINT_VERSION}}_linux_amd64.tar.gz"
-          curl -fsSL --retry 3 --connect-timeout 10 --max-time 120 -o "$tarball" \
+          curl -fsSL --connect-timeout 10 --max-time 60 \
+            --retry 8 --retry-all-errors --retry-max-time 300 -o "$tarball" \
             "https://github.com/Nitjsefnie-OSC/actionlint/releases/download/v${DOCS_HUB_ACTIONLINT_VERSION:-${ACTIONLINT_VERSION}}/${tarball}"
           echo "${DOCS_HUB_ACTIONLINT_SHA256:-${ACTIONLINT_SHA256}}  ${tarball}" | sha256sum -c -
           tar -xzf "$tarball" actionlint
@@ -79,7 +80,9 @@ jobs:
 
       - name: Install zizmor
         id: install_zizmor
-        run: pip install --require-hashes -r requirements-zizmor.txt
+        run: >-
+          python -m pip install --require-hashes --only-binary=:all:
+          --retries 8 --timeout 60 -r requirements-zizmor.txt
 
       - name: actionlint
         id: actionlint
