@@ -421,13 +421,15 @@
         2.59
       ],
       "tests/test_apt_workflow.py": [
-        0.5
+        0.5,
+        2.77
       ],
       "tests/test_auth.py": [
         0.23
       ],
       "tests/test_bounded_apt.py": [
-        7.6
+        7.6,
+        12.17
       ],
       "tests/test_bounded_apt_lifecycle.py": [
         9.54
@@ -449,11 +451,13 @@
         2.61,
         4.22,
         6.45,
-        8.32
+        8.32,
+        14.51
       ],
       "tests/test_budget_raise_rebaseline.py": [
         14.37,
-        24.51
+        24.51,
+        31.64
       ],
       "tests/test_budget_raise_transitions.py": [
         9.6,
@@ -518,7 +522,8 @@
         0.11
       ],
       "tests/test_rerun_unacquired.py": [
-        1.92
+        1.92,
+        2.99
       ],
       "tests/test_schema.py": [
         0.01
@@ -557,7 +562,8 @@
         3.42
       ],
       "tests/test_speed_workflow.py": [
-        1.05
+        1.05,
+        2.51
       ],
       "tests/test_storage.py": [
         0.16
