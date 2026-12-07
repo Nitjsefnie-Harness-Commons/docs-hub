@@ -9,10 +9,12 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 
 import test_ratchet_push as rp
 import test_release_chain as rc
@@ -20,6 +22,7 @@ import test_speed_rebaseline as sr
 import test_speed_workflow as sw
 
 _BRANCH = sr._BRANCH
+_BUDGET = ".github/speed-budget.json"
 _TOOLCHAIN = {"image": "python:3.15.1-slim-trixie@sha256:" + "1" * 64, "lock_sha256": "ab" * 32,
               "python": "3.15.1", "valgrind": "valgrind-3.24.0"}
 _COUNTS = {"service.publish": 1_000_000, "service.list": 2_000_000,
@@ -41,28 +44,45 @@ def _budget(toolchain: dict[str, str], counts: dict[str, int]) -> str:
     return json.dumps(budget, indent=2, sort_keys=True) + "\n"
 
 
+def _run_git(repo: Path, *args: str, stdin: str | None = None) -> str:
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True,
+                          text=True, input=stdin, env={**os.environ, **rp._GIT_IDENTITY}
+                          ).stdout.strip()
+
+
 def _commit(repo: Path, message: str, files: dict[str, str]) -> None:
     for rel, text in files.items():
         (repo / rel).parent.mkdir(parents=True, exist_ok=True)
         (repo / rel).write_text(text, encoding="utf-8")
-    for command in (["add", "."], ["commit", "-q", "-m", message]):
-        subprocess.run(["git", "-C", str(repo), *command], check=True, capture_output=True,
-                       env={**os.environ, **rp._GIT_IDENTITY})
+    _run_git(repo, "add", ".")
+    _run_git(repo, "commit", "-q", "-m", message)
 
 
-def _seed(tmp_path: Path, *branch_commits: dict[str, str]) -> tuple[Path, str, str]:
+def _commit_symlink(repo: Path, rel: str, target: str) -> None:
+    """Commit `rel` as a symlink to `target` through the index alone, as a pull
+    request could, so no host symlink support is needed."""
+    blob = _run_git(repo, "hash-object", "-w", "--stdin", stdin=target)
+    _run_git(repo, "rm", "-r", "-q", "--cached", "--ignore-unmatch", rel)
+    _run_git(repo, "update-index", "--add", "--cacheinfo", f"120000,{blob},{rel}")
+    _run_git(repo, "commit", "-q", "-m", "link")
+
+
+def _seed(tmp_path: Path, *branch_commits: dict[str, str],
+          link: tuple[str, str] | None = None, budget: bool = True) -> tuple[Path, str, str]:
     """A bare origin: master, and the pull request branch bumping the image. Both
     trees carry a speed.py and json.py that fail if the push step ran them."""
     seed, origin = tmp_path / "seed", tmp_path / "origin/example/repository.git"
     seed.mkdir()
     subprocess.run(["git", "init", "-q", "-b", "master", str(seed)], check=True)
     shadow = 'raise SystemExit("the fetched tree ran")\n'
-    _commit(seed, "seed", {".github/speed-budget.json": _budget(_TOOLCHAIN, _COUNTS),
-                           "json.py": shadow, "scripts/ci/speed.py": shadow,
-                           "docker/speed/Dockerfile": f"FROM {_TOOLCHAIN['image']}\n"})
-    rp._git(seed, "checkout", "-q", "-b", _BRANCH)
+    _commit(seed, "seed", {"json.py": shadow, "scripts/ci/speed.py": shadow,
+                           "docker/speed/Dockerfile": f"FROM {_TOOLCHAIN['image']}\n",
+                           **({_BUDGET: _budget(_TOOLCHAIN, _COUNTS)} if budget else {})})
+    _run_git(seed, "checkout", "-q", "-b", _BRANCH)
     for files in ({"docker/speed/Dockerfile": f"FROM {_BUMPED['image']}\n"}, *branch_commits):
         _commit(seed, "bump the speed image", files)
+    if link:
+        _commit_symlink(seed, *link)
     subprocess.run(["git", "clone", "-q", "--bare", str(seed), str(origin)], check=True)
     return origin, rp._git(origin, "rev-parse", "master"), rp._git(origin, "rev-parse", _BRANCH)
 
@@ -72,11 +92,14 @@ def _artifact(tmp_path: Path, toolchain: dict[str, str] | None = None,
     data = tmp_path / "data"
     data.mkdir()
     (data / "measurement.json").write_text(json.dumps({
-        "schema_version": 1, "base_sha": "c" * 40, "toolchain": toolchain or _BUMPED,
+        "schema_version": 1, "base_sha": None, "toolchain": toolchain or _BUMPED,
         "counts": counts or _RAISED, "wall_seconds": {}}), encoding="utf-8")
 
 
-def _push(tmp_path: Path, sha: str, key: str = "test-key") -> subprocess.CompletedProcess[str]:
+def _push(tmp_path: Path, sha: str, key: str = "test-key",
+          moved_to: str | None = None) -> subprocess.CompletedProcess[str]:
+    """Run the push step; `moved_to` moves the branch on the remote just before
+    the step's push, as a concurrent push would."""
     script, bin_dir, home, poison = (tmp_path / name for name in ("push.sh", "bin", "home",
                                                                   "poison"))
     script.write_text(sr._step("push", sr._PUSH)["run"], encoding="utf-8", newline="\n")
@@ -90,6 +113,13 @@ def _push(tmp_path: Path, sha: str, key: str = "test-key") -> subprocess.Complet
     sw._stub(bin_dir / "python3", tmp_path / "ssh.log",
              '#!/bin/sh\nif [ "${DOCS_HUB_MASTER_PUSH_DEPLOY_KEY+x}" ]; then exit 91; fi\n'
              f'exec {shlex.quote(sys.executable)} "$@"\n')
+    if moved_to:
+        git, origin = shutil.which("git"), tmp_path / "origin/example/repository.git"
+        assert git
+        sw._stub(bin_dir / "git", tmp_path / "ssh.log",
+                 '#!/bin/sh\ncase " $* " in *" push "*) '
+                 f'{shlex.quote(git)} --git-dir={shlex.quote(str(origin))} update-ref '
+                 f'refs/heads/{_BRANCH} {moved_to} ;; esac\nexec {shlex.quote(git)} "$@"\n')
     (poison / "json.py").write_text('raise RuntimeError("poisoned json")\n', encoding="utf-8")
     (home / ".gitconfig").write_text(
         f'[url "{tmp_path / "origin"}/"]\n\tinsteadOf = git@github.com:\n', encoding="utf-8")
@@ -97,8 +127,8 @@ def _push(tmp_path: Path, sha: str, key: str = "test-key") -> subprocess.Complet
            if not key.startswith(("GIT_", "DOCS_HUB_")) and key not in {
                "REPO", "XDG_CONFIG_HOME"}}
     return subprocess.run(
-        [rp._bash(), "-e", str(script)], cwd=tmp_path, check=False, capture_output=True,
-        text=True, timeout=120,
+        sw._shell(sr._step("push", sr._PUSH), script), cwd=tmp_path, check=False,
+        capture_output=True, text=True, timeout=120,
         env={**env, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "HOME": str(home),
              "RUNNER_TEMP": str(tmp_path), "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
              "PYTHONPATH": str(poison), "DOCS_HUB_MASTER_PUSH_DEPLOY_KEY": key,
@@ -115,23 +145,37 @@ def _landed(origin: Path, master: str) -> list[tuple[str, list[str]]]:
         for sha in shas]
 
 
-_BUDGET_COMMIT = ("chore(speed): rebaseline the speed budget for the new toolchain",
-                  [".github/speed-budget.json"])
+def _message(origin: Path) -> str:
+    """The branch tip's commit message, byte for byte as the commit object holds it."""
+    commit = subprocess.run(["git", "-C", str(origin), "cat-file", "commit", _BRANCH],
+                            check=True, capture_output=True, text=True).stdout
+    return commit.partition("\n\n")[2]
+
+
+def _pr_files_written(tmp_path: Path) -> list[Path]:
+    """Files of the pull request's tree found outside the seed checkout."""
+    return [path for name in ("Dockerfile", "json.py", "speed.py")
+            for path in tmp_path.rglob(name)
+            if tmp_path / "seed" not in path.parents and path.parent != tmp_path / "poison"]
+
+
+_BUDGET_COMMIT = ("chore(speed): rebaseline the speed budget for the new toolchain", [_BUDGET])
 _BUMP = ("bump the speed image", ["docker/speed/Dockerfile"])
 
 
-def test_a_toolchain_bump_lands_one_declared_rebaseline(
-        tmp_path: Path) -> None:
+def test_a_toolchain_bump_lands_one_declared_rebaseline(tmp_path: Path) -> None:
     origin, master, head = _seed(tmp_path)
     _artifact(tmp_path)
     done = _push(tmp_path, head)
     assert done.returncode == 0, done.stdout + done.stderr
     assert _landed(origin, master) == [_BUMP, _BUDGET_COMMIT]
-    assert rp._git(origin, "log", "-1", "--format=%b", _BRANCH).splitlines() == _DECLARATIONS
+    assert rp._git(origin, "rev-parse", f"{_BRANCH}^") == head
+    assert _message(origin) == "\n".join([_BUDGET_COMMIT[0], "", *_DECLARATIONS]) + "\n"
     assert rp._git(origin, "log", "-1", "--format=%an <%ae>", _BRANCH) == (
         "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>")
-    assert rp._git(origin, "show", f"{_BRANCH}:.github/speed-budget.json") + "\n" == _budget(
-        _BUMPED, _RAISED)
+    assert rp._git(origin, "show", f"{_BRANCH}:{_BUDGET}") + "\n" == _budget(_BUMPED, _RAISED)
+    assert rp._git(origin, "ls-tree", _BRANCH, _BUDGET).startswith("100644 blob ")
+    assert not _pr_files_written(tmp_path)
     # The window's own gate accepts the commit as a pull request would carry it.
     clone = tmp_path / "check"
     subprocess.run(["git", "clone", "-q", str(origin), str(clone)], check=True)
@@ -141,6 +185,15 @@ def test_a_toolchain_bump_lands_one_declared_rebaseline(
         cwd=clone, check=False, capture_output=True, text=True)
     assert judged.returncode == 0, judged.stdout + judged.stderr
     assert f"not relaxed against merge base {master}" in judged.stdout
+
+
+def test_lowered_counts_alone_land_without_a_body(tmp_path: Path) -> None:
+    origin, master, head = _seed(tmp_path)
+    _artifact(tmp_path, toolchain=_TOOLCHAIN, counts={**_COUNTS, "cli.text": 4_000_000})
+    done = _push(tmp_path, head)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert _landed(origin, master) == [_BUMP, _BUDGET_COMMIT]
+    assert _message(origin) == _BUDGET_COMMIT[0] + "\n"
 
 
 def test_nothing_to_change_pushes_nothing_and_says_so(tmp_path: Path) -> None:
@@ -164,7 +217,22 @@ def test_an_empty_deploy_key_is_refused_before_anything_is_fetched(tmp_path: Pat
     origin, _, head = _seed(tmp_path)
     _artifact(tmp_path)
     _refused(tmp_path, origin, head, head, "missing its secret", key="")
-    assert not (tmp_path / "rebaseline-repo").exists()
+    assert not (tmp_path / "rebaseline-work").exists()
+
+
+@pytest.mark.parametrize("existing", ["directory", "symlink"])
+def test_a_work_directory_the_step_did_not_create_is_refused(
+        tmp_path: Path, existing: str) -> None:
+    origin, _, head = _seed(tmp_path)
+    _artifact(tmp_path)
+    (tmp_path / "elsewhere").mkdir()
+    work = tmp_path / "rebaseline-work"
+    if existing == "directory":
+        work.mkdir()
+    else:
+        work.symlink_to(tmp_path / "elsewhere")
+    _refused(tmp_path, origin, head, head, "already exists")
+    assert not list((tmp_path / "elsewhere").iterdir())
 
 
 def test_a_head_that_moved_since_the_measurement_is_refused(tmp_path: Path) -> None:
@@ -176,9 +244,45 @@ def test_a_head_that_moved_since_the_measurement_is_refused(tmp_path: Path) -> N
 
 
 def test_a_branch_that_already_rebaselined_is_refused(tmp_path: Path) -> None:
-    origin, _, head = _seed(tmp_path, {".github/speed-budget.json": _budget(_BUMPED, _COUNTS)})
+    origin, _, head = _seed(tmp_path, {_BUDGET: _budget(_BUMPED, _COUNTS)})
     _artifact(tmp_path)
     _refused(tmp_path, origin, head, head, "Keep exactly one rebaseline commit")
+
+
+def test_a_merge_base_without_a_budget_is_refused(tmp_path: Path) -> None:
+    origin, _, head = _seed(tmp_path, {_BUDGET: _budget(_TOOLCHAIN, _COUNTS)}, budget=False)
+    _artifact(tmp_path)
+    _refused(tmp_path, origin, head, head, "has no .github/speed-budget.json")
+
+
+@pytest.mark.parametrize("link, target", [
+    (_BUDGET, "victim.json"), (".github", "victim-dir")])
+def test_a_symlinked_budget_path_redirects_no_write(
+        tmp_path: Path, link: str, target: str) -> None:
+    victim = tmp_path / target
+    if target.endswith(".json"):
+        victim.write_text("victim\n", encoding="utf-8")
+    else:
+        victim.mkdir()
+    origin, _, head = _seed(tmp_path, link=(link, str(victim)))
+    _artifact(tmp_path)
+    _refused(tmp_path, origin, head, head, "Keep exactly one rebaseline commit")
+    if victim.is_dir():
+        assert not list(victim.iterdir())
+    else:
+        assert victim.read_text(encoding="utf-8") == "victim\n"
+
+
+def test_a_symlinked_budget_with_the_base_blob_becomes_a_regular_file(tmp_path: Path) -> None:
+    # A link whose target text is the base budget's bytes has the base blob's id.
+    origin, master, head = _seed(tmp_path, link=(_BUDGET, _budget(_TOOLCHAIN, _COUNTS)))
+    assert rp._git(origin, "ls-tree", head, _BUDGET).startswith("120000 blob ")
+    _artifact(tmp_path)
+    done = _push(tmp_path, head)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert rp._git(origin, "ls-tree", _BRANCH, _BUDGET).startswith("100644 blob ")
+    assert rp._git(origin, "show", f"{_BRANCH}:{_BUDGET}") + "\n" == _budget(_BUMPED, _RAISED)
+    assert [files for _, files in _landed(origin, master)][-1] == [_BUDGET]
 
 
 def test_an_artifact_without_its_measurement_is_refused(tmp_path: Path) -> None:
@@ -197,11 +301,21 @@ def test_a_rejected_push_fails_the_step(tmp_path: Path) -> None:
     _refused(tmp_path, origin, head, head, "refused by the remote")
 
 
+def test_a_branch_that_moved_before_the_push_is_never_overwritten(tmp_path: Path) -> None:
+    # Kills a --force or +refspec push: the concurrent commit is not the rebaseline's parent.
+    origin, _, head = _seed(tmp_path)
+    concurrent = _run_git(origin, "commit-tree", f"{head}^{{tree}}", "-p", head, "-m", "later")
+    _artifact(tmp_path)
+    done = _push(tmp_path, head, moved_to=concurrent)
+    assert done.returncode != 0, done.stdout + done.stderr
+    assert rp._git(origin, "rev-parse", _BRANCH) == concurrent
+
+
 def test_the_deploy_key_leaves_the_environment_before_any_python_runs() -> None:
     lines = [line.strip() for line in sr._step("push", sr._PUSH)["run"].splitlines()]
     loaded = next(i for i, line in enumerate(lines) if line.startswith("ssh-add"))
     unset = lines.index("unset DOCS_HUB_MASTER_PUSH_DEPLOY_KEY")
-    python = next(i for i, line in enumerate(lines) if "python3" in line)
-    assert loaded < unset < python
+    python = [i for i, line in enumerate(lines) if "python3" in line]
+    assert python and loaded < unset < python[0]
     assert not any("MASTER_PUSH_DEPLOY_KEY" in line for line in lines[unset + 1:])
-    assert all("python3 -I " in line for line in lines if "python3" in line)
+    assert all('python3 -I "$DOCS_HUB_TRUSTED/scripts/ci/' in lines[i] for i in python)

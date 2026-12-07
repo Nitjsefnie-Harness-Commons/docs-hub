@@ -1,7 +1,9 @@
 name: speed rebaseline
 
 # Pushes the rebaseline a speed-image or speed-lock bump pull request's new
-# toolchain needs; CONTRIBUTING.md says when.
+# toolchain needs, from the measurement that pull request's own ci gate run
+# uploaded; CONTRIBUTING.md says when. Data-only: no job checks out, reads or
+# runs anything from the pull request's tree.
 
 on:
   workflow_dispatch:
@@ -22,13 +24,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      contents: read
+      actions: read
       pull-requests: read
     outputs:
       sha: ${{ steps.head.outputs.sha }}
       branch: ${{ steps.head.outputs.branch }}
-      image17: ${{ steps.pins.outputs.image17 }}
-      speed: ${{ steps.pins.outputs.speed }}
+      run_id: ${{ steps.run.outputs.run_id }}
     steps:
       - name: Read the pull request's head
         id: head
@@ -59,122 +60,41 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "branch=$branch" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ steps.head.outputs.sha }}
-          persist-credentials: false
-      - id: pins
-        name: Read the Postgres and speed image pins
-        run: |
-          image17="$(sed -n 's/\r$//; s/^FROM //p' docker/postgres/17/Dockerfile)"
-          case "$image17" in postgres:17.*@sha256:*) ;;
-            *) echo "docker/postgres/17/Dockerfile does not pin a postgres 17 image: $image17" >&2; exit 1 ;;
-          esac
-          speed="$(sed -n 's/\r$//; s/^FROM //p' docker/speed/Dockerfile)"
-          case "$speed" in python:3.*@sha256:*) ;;
-            *) echo "docker/speed/Dockerfile does not pin a python 3 image: $speed" >&2; exit 1 ;;
-          esac
-          echo "image17=$image17" >> "$GITHUB_OUTPUT"
-          echo "speed=$speed" >> "$GITHUB_OUTPUT"
-
-  measure:
-    needs: pr
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    permissions:
-      contents: read
-    container:
-      image: ${{ needs.pr.outputs.speed }} # zizmor: ignore[unpinned-images] - resolved at runtime from the digest-pinned Dockerfile the pr job reads
-      options: --ulimit nofile=65536:65536
-
-    services:
-      postgres:
-        image: ${{ needs.pr.outputs.image17 }} # zizmor: ignore[unpinned-images] - resolved at runtime from the digest-pinned Dockerfile the pr job reads
+      - name: Find the pull request's speed measurement
+        id: run
         env:
-          POSTGRES_PASSWORD: postgres
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-
-    env:
-      PGHOST: postgres
-      PGPORT: "5432"
-      PGUSER: postgres
-      PGPASSWORD: postgres
-      PYTHONDONTWRITEBYTECODE: "1"
-      DOCS_HUB_SPEED_IMAGE: ${{ needs.pr.outputs.speed }}
-
-    # speed.yml's speed job.
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.pr.outputs.sha }}
-          persist-credentials: false
-
-      - name: Install git, the Postgres client and valgrind
-        id: apt
-        timeout-minutes: 10
-        env:
-          DOCS_HUB_APT_SOURCES: /etc/apt/sources.list.d/debian.sources
+          GH_TOKEN: ${{ github.token }}
+          DOCS_HUB_REPO: ${{ github.repository }}
+          DOCS_HUB_SHA: ${{ steps.head.outputs.sha }}
         run: |
-          : "${DOCS_HUB_APT_SOURCES:?set DOCS_HUB_APT_SOURCES to the deb822 file to write}"
-          EVIDENCE="$RUNNER_TEMP/apt-evidence"
-          echo "evidence=$EVIDENCE" >> "$GITHUB_OUTPUT"
-          snapshot="$(python3 scripts/ci/speed_pins.py snapshot "$DOCS_HUB_APT_SOURCES")"
-          python3 scripts/ci/speed_pins.py sources --snapshot "$snapshot" > "$RUNNER_TEMP/debian.sources"
-          mv "$RUNNER_TEMP/debian.sources" "$DOCS_HUB_APT_SOURCES"
-          python3 scripts/ci/bounded_apt.py --budget 120 --evidence "$EVIDENCE/update" -- apt-get update --error-on=any -o Acquire::Retries=0 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
-          python3 scripts/ci/speed_pins.py packages > "$RUNNER_TEMP/packages"
-          read -r valgrind libc6_dbg < "$RUNNER_TEMP/packages"
-          python3 scripts/ci/bounded_apt.py --budget 420 --evidence "$EVIDENCE/install" -- apt-get install -o Acquire::Retries=0 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -y --no-install-recommends git postgresql-client "$valgrind" "$libc6_dbg"
-          # The runner owns the workspace; git runs as root.
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-
-      - name: Upload apt evidence
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: apt-evidence-speed-rebaseline
-          path: ${{ steps.apt.outputs.evidence }}
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.pr.outputs.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Build the virtualenv from the speed lock
-        run: |
-          python -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/python" -m pip install --require-hashes -r requirements-speed.txt
-
-      - name: Measure this commit's workloads
-        id: measure
-        run: |
-          "$RUNNER_TEMP/venv/bin/python" scripts/ci/speed.py measure \
-            --database docs_speed --out "$RUNNER_TEMP/measurement.json"
-          # runner.temp can name the host's path here.
-          echo "temp=$RUNNER_TEMP" >> "$GITHUB_OUTPUT"
-
-      - name: Upload the measurement
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: speed-rebaseline
-          path: |
-            ${{ steps.measure.outputs.temp }}/measurement.json
-          if-no-files-found: error
+          # The speed leg uploads speed-measurement even when its budget check fails.
+          run_id="$(gh api -H 'Cache-Control: no-cache' \
+            "repos/$DOCS_HUB_REPO/actions/workflows/ci-gate.yml/runs?event=pull_request&status=completed&head_sha=$DOCS_HUB_SHA&per_page=100" \
+            --jq '.workflow_runs | max_by(.created_at) | .id // empty')"
+          case "$run_id" in
+            ''|*[!0123456789]*)
+              echo "no completed ci gate run of $DOCS_HUB_SHA: dispatch again once it completes" >&2
+              exit 1 ;;
+          esac
+          names="$(gh api -H 'Cache-Control: no-cache' --paginate \
+            "repos/$DOCS_HUB_REPO/actions/runs/$run_id/artifacts" \
+            --jq '.artifacts[] | select(.expired != true) | .name')"
+          if ! printf '%s\n' "$names" | grep -qx 'speed-measurement'; then
+            echo "ci gate run $run_id of $DOCS_HUB_SHA carries no unexpired speed-measurement artifact" >&2
+            exit 1
+          fi
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
 
   push:
-    needs: [pr, measure]
+    needs: pr
     environment: master-push
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
+      actions: read
       contents: read
     steps:
-      # The scripts this job runs come from here, never from the fetched branch.
+      # The dispatch ref's own scripts; nothing of the pull request is checked out.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: trusted
@@ -193,8 +113,10 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: speed-rebaseline
+          name: speed-measurement
           path: ${{ steps.data.outputs.dir }}
+          run-id: ${{ needs.pr.outputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Push the rebaseline to the pull request branch
         env:
@@ -221,35 +143,54 @@ jobs:
             'github.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCj7ndNxQowgcQnjshcLrqPEiiphnt+VTTvDP6mHBL9j1aNUkY4Ue1gvwnGLVlOhGeYrnZaMgRK6+PKCUXaDbC7qtbW8gIkhL7aGCsOr/C56SJMy/BCZfxd1nWzAOxSDPgVsmerOBYfNqltV9/hWCqBywINIR+5dIg6JTJ72pcEpEjcYgXkE2YEFXV1JHnsKgbLWNlhScqb2UmyRkQyytRLtL+38TGxkxCflmO+5Z8CSSNY7GidjMIZ7Q4zMjA2n1nGrlTDkzwDCsw+wqFPGQA179cnfGWOWRVruj16z6XyvxvjJwbz0wQZ75XK5tKSb7FNyeIEs4TT4jk+S4dhPeAUC5y+bDYirYgM4GC7uEnztnZyaVWQ7B381AK4Qdrwt51ZqExKbQpTUNn+EjqoTwvqNj4kqx5QUCI0ThS/YkOxJCXmPUWZbhjpCg56i+2aB6CmK2JGhn57K5mj0MNdBXA4/WnwH6XoPWJzK5Nyu2zB3nAZp+S5hpQs+p1vN1/wsjk=' \
             >> ~/.ssh/known_hosts
           export GIT_SSH_COMMAND='ssh -o StrictHostKeyChecking=yes'
-          repo="$RUNNER_TEMP/rebaseline-repo"
-          scripts="$DOCS_HUB_TRUSTED/scripts/ci"
-          git init -q "$repo"
+          # A bare repository has no worktree: the pull request's files are never written out.
+          work="$RUNNER_TEMP/rebaseline-work"
+          if [ -e "$work" ] || [ -L "$work" ]; then
+            echo "$work already exists: this step writes only where it made a directory" >&2
+            exit 1
+          fi
+          mkdir "$work"
+          cd "$work"
+          repo="$work/repo.git" budget=.github/speed-budget.json
+          git init -q --bare "$repo"
           git -C "$repo" remote add origin "git@github.com:$DOCS_HUB_REPO.git"
-          git -C "$repo" fetch --quiet origin "refs/heads/$DOCS_HUB_BRANCH:refs/remotes/origin/head" \
+          git -C "$repo" fetch --quiet --no-tags origin "refs/heads/$DOCS_HUB_BRANCH:refs/remotes/origin/head" \
             "refs/heads/$DOCS_HUB_DEFAULT_BRANCH:refs/remotes/origin/default"
           head="$(git -C "$repo" rev-parse refs/remotes/origin/head)"
           if [ "$head" != "$DOCS_HUB_SHA" ]; then
             echo "$DOCS_HUB_BRANCH is at $head, not the measured $DOCS_HUB_SHA: the pull request head moved; dispatch again" >&2
             exit 1
           fi
-          git -C "$repo" checkout -q -B push "$head"
           base="$(git -C "$repo" merge-base "$head" refs/remotes/origin/default)"
-          if ! git -C "$repo" diff --quiet "$base" "$head" -- .github/speed-budget.json; then
-            echo "$DOCS_HUB_BRANCH already changes .github/speed-budget.json since $base: drop that commit as CONTRIBUTING.md's \"Keep exactly one rebaseline commit\" says, then dispatch again" >&2
+          # Blob ids only: no file of the pull request's tree is read.
+          if ! base_blob="$(git -C "$repo" rev-parse --verify -q "$base:$budget")"; then
+            echo "the merge base $base has no $budget to rebaseline" >&2
             exit 1
           fi
-          git -C "$repo" config user.name 'github-actions[bot]'
-          git -C "$repo" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          declarations="$(python3 -I "$scripts/speed.py" rebaseline \
-            --measurements "$DOCS_HUB_DATA/measurement.json" --budget "$repo/.github/speed-budget.json")"
-          if [ -n "$(git -C "$repo" status --porcelain -- .github/speed-budget.json)" ]; then
-            git -C "$repo" add .github/speed-budget.json
-            printf '%s\n\n%s\n' 'chore(speed): rebaseline the speed budget for the new toolchain' \
-              "$declarations" | git -C "$repo" commit -q -F -
+          head_blob="$(git -C "$repo" rev-parse --verify -q "$head:$budget")" || head_blob=absent
+          if [ "$head_blob" != "$base_blob" ]; then
+            echo "$DOCS_HUB_BRANCH already changes $budget since $base: drop that commit as CONTRIBUTING.md's \"Keep exactly one rebaseline commit\" says, then dispatch again" >&2
+            exit 1
           fi
-          if [ "$(git -C "$repo" rev-parse HEAD)" = "$head" ]; then
+          git -C "$repo" cat-file blob "$base_blob" > "$work/speed-budget.json"
+          declarations="$(python3 -I "$DOCS_HUB_TRUSTED/scripts/ci/speed.py" rebaseline \
+            --measurements "$DOCS_HUB_DATA/measurement.json" --budget "$work/speed-budget.json")"
+          blob="$(git -C "$repo" hash-object -w "$work/speed-budget.json")"
+          if [ "$blob" = "$base_blob" ]; then
             echo "::notice::The budget already matches this image: nothing to push"
             echo "### The budget already matches this image: nothing to push" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          git -C "$repo" push origin "HEAD:refs/heads/$DOCS_HUB_BRANCH"
+          # The head's tree with the budget replaced by a regular file, through a scratch index.
+          GIT_INDEX_FILE="$work/index" git -C "$repo" read-tree "$head"
+          GIT_INDEX_FILE="$work/index" git -C "$repo" update-index --cacheinfo "100644,$blob,$budget"
+          tree="$(GIT_INDEX_FILE="$work/index" git -C "$repo" write-tree)"
+          {
+            echo 'chore(speed): rebaseline the speed budget for the new toolchain'
+            if [ -n "$declarations" ]; then printf '\n%s\n' "$declarations"; fi
+          } > "$work/message"
+          git -C "$repo" config user.name 'github-actions[bot]'
+          git -C "$repo" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          commit="$(git -C "$repo" commit-tree "$tree" -p "$head" -F "$work/message")"
+          # Never forced: a branch that moved since the fetch rejects this push.
+          git -C "$repo" push origin "$commit:refs/heads/$DOCS_HUB_BRANCH"
