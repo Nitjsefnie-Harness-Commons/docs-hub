@@ -76,16 +76,42 @@ def test_the_push_job_runs_scripts_from_its_one_checkout() -> None:
         "actions/checkout", "actions/download-artifact"]
 
 
-def test_the_download_takes_what_the_speed_leg_uploads_and_the_pr_job_found() -> None:
-    download = next(step for step in _workflow()["jobs"]["push"]["steps"]
-                    if _action(step) == "actions/download-artifact")["with"]
-    uploaded = sw._step(sw._UPLOAD)["with"]["name"]
-    sought = re.findall(r"grep -qx '([^']*)'", _step("pr", _RUN)["run"])
-    assert sought == [uploaded] and download["name"] == uploaded
+def _download(steps: list[dict[str, Any]]) -> dict[str, Any]:
+    return next(step for step in steps if _action(step) == "actions/download-artifact")["with"]
+
+
+def test_the_download_takes_the_run_the_pr_job_found_into_the_data_directory() -> None:
+    download = _download(_workflow()["jobs"]["push"]["steps"])
     # The pr job's run_id output is pinned to this step's own in the job test above.
     assert (download["path"], download["run-id"]) == (
         f"${{{{ steps.{_step('push', _DATA)['id']}.outputs.dir }}}}",
         "${{ needs.pr.outputs.run_id }}")
+
+
+def test_both_consumers_read_the_artifact_and_file_the_speed_leg_writes() -> None:
+    # speed.yml's measure and upload steps are the producer; ratchet-push.yml and this
+    # workflow consume them by the artifact's name and the file's name.
+    uploaded, measure = sw._step(sw._UPLOAD)["with"], sw._step(sw._MEASURE)
+    (written,) = re.findall(r'--out "\$RUNNER_TEMP/([^"/]+)"', measure["run"])
+    assert f"${{{{ steps.{measure['id']}.outputs.temp }}}}/{written}" in uploaded["path"].splitlines()
+    ratchet = rp._push_job()["steps"]
+    consumers = [(_step("pr", _RUN)["run"], _download(_workflow()["jobs"]["push"]["steps"]),
+                  _step("push", _PUSH)["run"], "$DOCS_HUB_DATA"),
+                 (rp._step("List the triggering run's artifacts")["run"], _download(ratchet),
+                  rp._step("Push the tighten commit to master")["run"],
+                  _download(ratchet)["path"].replace("${{ runner.temp }}", "$RUNNER_TEMP"))]
+    for listing, download, push, directory in consumers:
+        assert re.findall(r"grep -qx '([^']*)'", listing) == [uploaded["name"]]
+        assert download["name"] == uploaded["name"]
+        assert set(re.findall(re.escape(directory) + r'/([^"]+)"', push)) == {written}
+
+
+def test_every_workflow_that_pins_githubs_host_keys_pins_the_same_lines() -> None:
+    pinned = {path.name: re.findall(r"'(github\.com [^']+)'", path.read_text(encoding="utf-8"))
+              for path in (rc._REPO / ".github/workflows").glob("*.yml")}
+    pinned = {name: keys for name, keys in pinned.items() if keys}
+    assert {"speed-rebaseline.yml", "ratchet-push.yml"} <= set(pinned)
+    assert len({tuple(keys) for keys in pinned.values()}) == 1, pinned
 
 
 def test_the_measurement_is_found_in_the_ci_gate_workflow() -> None:
