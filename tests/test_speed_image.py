@@ -2,7 +2,6 @@
 # pylint: disable=protected-access  # Shares the sibling suites' loaders and runners.
 from __future__ import annotations
 
-import json
 import shlex
 from pathlib import Path
 from types import ModuleType
@@ -110,12 +109,11 @@ def test_git_is_installed_before_the_checkout_that_needs_it() -> None:
 
 
 def test_the_counted_packages_install_at_exact_versions(tmp_path: Path) -> None:
-    pins = json.loads((rc._REPO / "docker/speed/packages.json").read_text(encoding="utf-8"))
-    done, calls = sw._install(tmp_path)
+    done, calls = sw._install(tmp_path, valgrind="1:3.25.0-1", libc6="2.42-1",
+                              libc6_dbg="2.42-1")
     assert done.returncode == 0, done.stdout + done.stderr
     install = calls[-1]
-    for package in ("valgrind", "libc6-dbg"):
-        assert f"{package}={pins[package]}" in install, (package, install)
+    assert install[-2:] == ["valgrind=1:3.25.0-1", "libc6-dbg=2.42-1"]
     assert "--no-install-recommends" in install
 
 

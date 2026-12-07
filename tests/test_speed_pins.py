@@ -1,8 +1,7 @@
-"""Tests for the speed job's package pins (scripts/ci/speed_pins.py, docker/speed/packages.json)."""
+"""Tests for what the speed job derives from its own image (scripts/ci/speed_pins.py)."""
 # pylint: disable=protected-access  # Shares the speed gate suite's loader and repo root.
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
@@ -13,11 +12,8 @@ import test_speed_gate as f
 
 pytestmark = pytest.mark.portable
 
-_PINS = f._REPO / "docker/speed/packages.json"
 _SNAPSHOT = "20261123T000000Z"
-FILE = ('{\n  "snapshot": "20261123T000000Z",\n  "valgrind": "1:3.24.0-3",\n'
-        '  "libc6-dbg": "2.41-12+deb13u5"\n}\n')
-# What the speed job's install step wrote from a heredoc before the pins moved out.
+# What the speed job's install step wrote from a heredoc before it derived its snapshot.
 SOURCES = """Types: deb
 URIs: https://snapshot.debian.org/archive/debian/{ts}
 Suites: trixie trixie-updates
@@ -75,109 +71,23 @@ def _run(speed_pins: ModuleType, capsys: pytest.CaptureFixture[str]) -> Run:
     return call
 
 
-def _pins(tmp_path: Path, **override: object) -> Path:
-    pins = {"snapshot": _SNAPSHOT, "valgrind": "1:3.24.0-3", "libc6-dbg": "2.41-12+deb13u5",
-            **override}
-    path = tmp_path / "packages.json"
-    path.write_text(json.dumps({k: v for k, v in pins.items() if v is not None}),
-                    encoding="utf-8")
-    return path
-
-
-def test_the_committed_pins_are_valid_in_the_documented_shape(run: Run) -> None:
-    # Values move with every speed-image bump, so none is pinned here.
-    text = _PINS.read_text(encoding="utf-8")
-    pins = json.loads(text)
-    assert list(pins) == ["snapshot", "valgrind", "libc6-dbg"]
-    assert text == json.dumps(pins, indent=2) + "\n"
-    assert run("packages", "--pins", _PINS) == (
-        0, f"valgrind={pins['valgrind']}\nlibc6-dbg={pins['libc6-dbg']}\n", "")
-    assert run("sources", "--pins", _PINS) == (0, SOURCES.format(ts=pins["snapshot"]), "")
-
-
-def test_todays_pins_give_the_heredoc_and_arguments_the_step_had(
-        run: Run, tmp_path: Path) -> None:
-    pins = _pins(tmp_path)
-    assert run("packages", "--pins", pins) == (
-        0, "valgrind=1:3.24.0-3\nlibc6-dbg=2.41-12+deb13u5\n", "")
-    assert run("sources", "--pins", pins) == (0, _HEREDOC, "")
-
-
-def test_sources_carry_the_files_snapshot_in_both_uris(run: Run, tmp_path: Path) -> None:
-    code, out, _ = run("sources", "--pins", _pins(tmp_path, snapshot="20270102T030405Z"))
-    assert (code, out) == (0, SOURCES.format(ts="20270102T030405Z"))
-
-
-def test_sources_for_a_bare_snapshot_are_the_pins_files_sources(run: Run) -> None:
-    # The rebaseline workflow writes them before any version is known.
+def test_sources_carry_the_given_snapshot_in_both_uris(run: Run) -> None:
     assert run("sources", "--snapshot", "20270102T030405Z") == (
         0, SOURCES.format(ts="20270102T030405Z"), "")
+    assert run("sources", "--snapshot", _SNAPSHOT) == (0, _HEREDOC, "")
 
 
 @pytest.mark.parametrize("stamp", ["20270102", "20270102T030405Z\n", "", "latest"])
-def test_a_bare_snapshot_that_is_no_timestamp_is_refused(run: Run, stamp: str) -> None:
+def test_a_snapshot_that_is_no_timestamp_is_refused(run: Run, stamp: str) -> None:
     code, out, err = run("sources", "--snapshot", stamp)
     assert (code, out) == (1, "")
     assert "--snapshot" in err and "timestamp" in err
 
 
-@pytest.mark.parametrize("argv", [[], ["--snapshot", _SNAPSHOT, "--pins", _PINS]])
-def test_sources_take_exactly_one_of_a_pins_file_and_a_snapshot(
-        run: Run, argv: list[object]) -> None:
+def test_sources_need_a_snapshot(run: Run) -> None:
     with pytest.raises(SystemExit) as refused:
-        run("sources", *argv)
+        run("sources")
     assert refused.value.code == 2
-
-
-@pytest.mark.parametrize("override, complaint", [
-    ({"snapshot": "20261123"}, "snapshot"),
-    ({"snapshot": "20261123T000000Z\n"}, "snapshot"),
-    ({"snapshot": 20261123}, "snapshot"),
-    ({"valgrind": ""}, "valgrind"),
-    ({"valgrind": "(none)"}, "valgrind"),
-    ({"valgrind": "1:3.24.0 3"}, "valgrind"),
-    ({"valgrind": 3}, "valgrind"),
-    ({"libc6-dbg": "(none)"}, "libc6-dbg"),
-    ({"libc6-dbg": "2.41-12+deb13u5\n"}, "libc6-dbg"),
-    ({"libc6-dbg": None}, "missing"),
-    ({"valgrind": None}, "missing"),
-    ({"snapshot": None}, "missing"),
-    ({"extra": "1"}, "unknown"),
-])
-@pytest.mark.parametrize("subcommand", ["sources", "packages"])
-def test_every_pins_reader_validates_the_whole_file(
-        run: Run, tmp_path: Path, subcommand: str, override: dict[str, object],
-        complaint: str) -> None:
-    path = _pins(tmp_path, **override)
-    code, out, err = run(subcommand, "--pins", path)
-    assert (code, out) == (1, "")
-    assert str(path) in err and complaint in err
-
-
-@pytest.mark.parametrize("text, complaint", [
-    ("{", "JSON"), ("[]", "object"), ("null", "object")])
-def test_a_pins_file_that_is_not_a_json_object_is_refused(
-        run: Run, tmp_path: Path, text: str, complaint: str) -> None:
-    path = tmp_path / "packages.json"
-    path.write_text(text, encoding="utf-8")
-    code, out, err = run("packages", "--pins", path)
-    assert (code, out) == (1, "")
-    assert str(path) in err and complaint in err
-
-
-def test_a_pins_file_that_is_not_utf8_is_refused(run: Run, tmp_path: Path) -> None:
-    path = tmp_path / "packages.json"
-    path.write_bytes(b'{"snapshot": "\xff"}')
-    code, out, err = run("packages", "--pins", path)
-    assert (code, out) == (1, "")
-    assert str(path) in err and "cannot read" in err
-
-
-def test_a_missing_pins_file_is_refused(run: Run, tmp_path: Path) -> None:
-    path = tmp_path / "absent.json"
-    code, out, err = run("sources", "--pins", path)
-    assert (code, out) == (1, "")
-    assert str(path) in err and "read" in err
 
 
 def _image_sources(debian: str = _SNAPSHOT, security: str = _SNAPSHOT,
@@ -217,44 +127,99 @@ def test_an_unreadable_image_sources_file_is_refused(run: Run, tmp_path: Path) -
     assert code == 1 and str(path) in err and "read" in err
 
 
-def _write(run: Run, out: Path, **given: str) -> tuple[int, str, str]:
-    values = {"snapshot": _SNAPSHOT, "valgrind": "1:3.25.0-1", "libc6": "2.41-13",
-              "libc6-dbg-candidate": "2.41-13", **given}
-    return run("write", *(arg for key, value in values.items() for arg in (f"--{key}", value)),
-               "--out", out)
+# Stand-ins for the two tools `packages` runs. Each refuses any argv it was not written
+# for, and apt-cache refuses a locale other than C, whose output the helper could not read.
+_DPKG_QUERY = r"""#!/bin/sh
+[ "$*" = '-W -f=${Version} libc6' ] || { echo "stub dpkg-query: unmodelled: $*" >&2; exit 99; }
+printf '%s' "$STUB_LIBC6"
+exit "${STUB_DPKG_EXIT:-0}"
+"""
+_APT_CACHE = r"""#!/bin/sh
+[ "$*" = 'policy valgrind libc6-dbg' ] || { echo "stub apt-cache: unmodelled: $*" >&2; exit 99; }
+[ "${LC_ALL:-}" = C ] || { echo "stub apt-cache: LC_ALL is '${LC_ALL:-}', not C" >&2; exit 98; }
+printf '%s' "$STUB_POLICY"
+exit "${STUB_APT_EXIT:-0}"
+"""
+TODAY = {"libc6": "2.41-12+deb13u5", "valgrind": "1:3.24.0-3", "libc6-dbg": "2.41-12+deb13u5"}
 
 
-def test_write_records_the_candidate_matching_libc6(run: Run, tmp_path: Path) -> None:
-    out = tmp_path / "packages.json"
-    assert _write(run, out) == (0, "", "")
-    assert out.read_text(encoding="utf-8") == (
-        '{\n  "snapshot": "20261123T000000Z",\n  "valgrind": "1:3.25.0-1",\n'
-        '  "libc6-dbg": "2.41-13"\n}\n')
-    assert run("packages", "--pins", out)[0] == 0
+def apt_stubs(bin_dir: Path) -> None:
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    for name, body in (("dpkg-query", _DPKG_QUERY), ("apt-cache", _APT_CACHE)):
+        (bin_dir / name).write_text(body, encoding="utf-8", newline="\n")
+        (bin_dir / name).chmod(0o755)
+
+
+def stub_env(libc6: str = TODAY["libc6"], valgrind: str | None = TODAY["valgrind"],
+             libc6_dbg: str | None = TODAY["libc6-dbg"], *, reverse: bool = False,
+             dpkg_exit: int = 0, apt_exit: int = 0) -> dict[str, str]:
+    """What the two stand-ins print, as `apt-cache policy` words it: a package whose
+    candidate is None gets no block at all, as an uncached name does."""
+    blocks = [f"{name}:\n  Installed: (none)\n  Candidate: {candidate}\n  Version table:\n"
+              f" *** {candidate} 500\n        500 https://snapshot.debian.org/archive/debian/"
+              f"{_SNAPSHOT} trixie/main amd64 Packages\n        100 /var/lib/dpkg/status\n"
+              for name, candidate in (("valgrind", valgrind), ("libc6-dbg", libc6_dbg))
+              if candidate is not None]
+    return {"STUB_LIBC6": libc6, "STUB_POLICY": "".join(blocks[::-1] if reverse else blocks),
+            "STUB_DPKG_EXIT": str(dpkg_exit), "STUB_APT_EXIT": str(apt_exit)}
+
+
+@pytest.fixture(name="apt")
+def _apt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
+    apt_stubs(tmp_path / "stub-bin")
+    monkeypatch.setenv("PATH", str(tmp_path / "stub-bin"))
+    monkeypatch.setenv("LC_ALL", "de_DE.UTF-8")
+
+    def configure(**given: object) -> None:
+        for key, value in stub_env(**given).items():  # type: ignore[arg-type]
+            monkeypatch.setenv(key, value)
+    return configure
+
+
+def test_packages_resolve_todays_image_to_the_arguments_the_step_had(
+        run: Run, apt: Callable[..., None]) -> None:
+    apt()
+    assert run("packages") == (0, "valgrind=1:3.24.0-3 libc6-dbg=2.41-12+deb13u5\n", "")
+
+
+def test_packages_follow_a_different_image_and_read_each_candidate_under_its_own_header(
+        run: Run, apt: Callable[..., None]) -> None:
+    apt(libc6="2.42-1", valgrind="1:3.25.0-1", libc6_dbg="2.42-1", reverse=True)
+    assert run("packages") == (0, "valgrind=1:3.25.0-1 libc6-dbg=2.42-1\n", "")
 
 
 @pytest.mark.parametrize("given, complaint", [
-    ({"libc6-dbg-candidate": "2.41-14"}, "2.41-14"),
-    ({"snapshot": "latest"}, "snapshot"),
-    ({"valgrind": "(none)"}, "valgrind"),
-    ({"libc6": "(none)", "libc6-dbg-candidate": "(none)"}, "libc6"),
+    ({"dpkg_exit": 1}, "dpkg-query failed"),
+    ({"libc6": ""}, "installed libc6 ''"),
+    ({"libc6": "2.41 12"}, "installed libc6 '2.41 12'"),
+    ({"apt_exit": 1}, "apt-cache failed"),
+    ({"valgrind": None}, "valgrind: no Candidate line"),
+    ({"libc6_dbg": None}, "libc6-dbg: no Candidate line"),
+    ({"valgrind": "(none)"}, "valgrind candidate '(none)' is not a Debian version"),
+    ({"valgrind": "1:3.24.0 3"}, "valgrind candidate '1:3.24.0 3' is not a Debian version"),
+    ({"libc6_dbg": "(none)"}, "libc6-dbg candidate '(none)' is not a Debian version"),
+    ({"libc6_dbg": "2.41-12+deb13u6"}, "'2.41-12+deb13u6' is not the image's libc6"),
 ])
-def test_write_refuses_what_it_could_not_pin(
-        run: Run, tmp_path: Path, given: dict[str, str], complaint: str) -> None:
-    out = tmp_path / "packages.json"
-    code, stdout, err = _write(run, out, **given)
-    assert (code, stdout) == (1, "")
-    assert str(out) in err and complaint in err
-    assert not out.exists()
+def test_packages_refuse_what_they_could_not_pin(
+        run: Run, apt: Callable[..., None], given: dict[str, object], complaint: str) -> None:
+    apt(**given)
+    code, out, err = run("packages")
+    assert (code, out) == (1, "")
+    assert err.startswith("speed-pins: ") and complaint in err, err
 
 
-def test_a_candidate_that_differs_from_libc6_names_both(run: Run, tmp_path: Path) -> None:
-    _, _, err = _write(run, tmp_path / "packages.json", **{"libc6-dbg-candidate": "2.41-14"})
+def test_a_candidate_that_differs_from_libc6_names_both(
+        run: Run, apt: Callable[..., None]) -> None:
+    apt(libc6="2.41-13", libc6_dbg="2.41-14")
+    _, _, err = run("packages")
     assert "2.41-13" in err and "2.41-14" in err
 
 
-def test_write_refuses_a_path_it_cannot_write(run: Run, tmp_path: Path) -> None:
-    out = tmp_path / "no-such-directory" / "packages.json"
-    code, stdout, err = _write(run, out)
-    assert (code, stdout) == (1, "")
-    assert str(out) in err and "cannot write" in err
+@pytest.mark.parametrize("tool", ["dpkg-query", "apt-cache"])
+def test_packages_refuse_a_missing_tool(
+        run: Run, apt: Callable[..., None], tmp_path: Path, tool: str) -> None:
+    apt()
+    (tmp_path / "stub-bin" / tool).unlink()
+    code, out, err = run("packages")
+    assert (code, out) == (1, "")
+    assert f"cannot run {tool}" in err, err

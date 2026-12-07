@@ -1,7 +1,7 @@
 name: speed rebaseline
 
-# Moves a speed-image or speed-lock bump pull request's apt pins to its image's
-# own and pushes the rebaseline its new toolchain needs; CONTRIBUTING.md says when.
+# Pushes the rebaseline a speed-image or speed-lock bump pull request's new
+# toolchain needs; CONTRIBUTING.md says when.
 
 on:
   workflow_dispatch:
@@ -106,41 +106,12 @@ jobs:
       PYTHONDONTWRITEBYTECODE: "1"
       DOCS_HUB_SPEED_IMAGE: ${{ needs.pr.outputs.speed }}
 
-    # speed.yml's speed job, after a step that pins the image's own snapshot
-    # and versions into the tree its install step reads.
+    # speed.yml's speed job.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.pr.outputs.sha }}
           persist-credentials: false
-
-      - name: Resolve the image's snapshot and pins
-        id: resolve
-        timeout-minutes: 5
-        env:
-          DOCS_HUB_APT_SOURCES: /etc/apt/sources.list.d/debian.sources
-        run: |
-          : "${DOCS_HUB_APT_SOURCES:?set DOCS_HUB_APT_SOURCES to the deb822 file to read and write}"
-          set -o pipefail
-          EVIDENCE="$RUNNER_TEMP/resolve-evidence"
-          echo "evidence=$EVIDENCE" >> "$GITHUB_OUTPUT"
-          snapshot="$(python3 scripts/ci/speed_pins.py snapshot "$DOCS_HUB_APT_SOURCES")"
-          python3 scripts/ci/speed_pins.py sources --snapshot "$snapshot" > "$RUNNER_TEMP/debian.sources"
-          mv "$RUNNER_TEMP/debian.sources" "$DOCS_HUB_APT_SOURCES"
-          python3 scripts/ci/bounded_apt.py --budget 120 --evidence "$EVIDENCE/update" -- apt-get update --error-on=any -o Acquire::Retries=0 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
-          valgrind="$(apt-cache policy valgrind | sed -n 's/^  Candidate: //p')"
-          libc6_dbg="$(apt-cache policy libc6-dbg | sed -n 's/^  Candidate: //p')"
-          libc6="$(dpkg-query -W -f='${Version}' libc6)"
-          python3 scripts/ci/speed_pins.py write --snapshot "$snapshot" --valgrind "$valgrind" \
-            --libc6 "$libc6" --libc6-dbg-candidate "$libc6_dbg" --out "$RUNNER_TEMP/packages.json"
-          cp "$RUNNER_TEMP/packages.json" docker/speed/packages.json
-
-      - name: Upload the resolve step's apt evidence
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: apt-evidence-speed-rebaseline-resolve
-          path: ${{ steps.resolve.outputs.evidence }}
 
       - name: Install git, the Postgres client and valgrind
         id: apt
@@ -151,12 +122,13 @@ jobs:
           : "${DOCS_HUB_APT_SOURCES:?set DOCS_HUB_APT_SOURCES to the deb822 file to write}"
           EVIDENCE="$RUNNER_TEMP/apt-evidence"
           echo "evidence=$EVIDENCE" >> "$GITHUB_OUTPUT"
-          python3 scripts/ci/speed_pins.py sources --pins docker/speed/packages.json > "$RUNNER_TEMP/debian.sources"
-          pins="$(python3 scripts/ci/speed_pins.py packages --pins docker/speed/packages.json)"
-          mapfile -t counted <<< "$pins"
+          snapshot="$(python3 scripts/ci/speed_pins.py snapshot "$DOCS_HUB_APT_SOURCES")"
+          python3 scripts/ci/speed_pins.py sources --snapshot "$snapshot" > "$RUNNER_TEMP/debian.sources"
           mv "$RUNNER_TEMP/debian.sources" "$DOCS_HUB_APT_SOURCES"
           python3 scripts/ci/bounded_apt.py --budget 120 --evidence "$EVIDENCE/update" -- apt-get update --error-on=any -o Acquire::Retries=0 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
-          python3 scripts/ci/bounded_apt.py --budget 420 --evidence "$EVIDENCE/install" -- apt-get install -o Acquire::Retries=0 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -y --no-install-recommends git postgresql-client "${counted[@]}"
+          python3 scripts/ci/speed_pins.py packages > "$RUNNER_TEMP/packages"
+          read -r valgrind libc6_dbg < "$RUNNER_TEMP/packages"
+          python3 scripts/ci/bounded_apt.py --budget 420 --evidence "$EVIDENCE/install" -- apt-get install -o Acquire::Retries=0 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -y --no-install-recommends git postgresql-client "$valgrind" "$libc6_dbg"
           # The runner owns the workspace; git runs as root.
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
@@ -186,13 +158,12 @@ jobs:
           # runner.temp can name the host's path here.
           echo "temp=$RUNNER_TEMP" >> "$GITHUB_OUTPUT"
 
-      - name: Upload the measurement and the pins
+      - name: Upload the measurement
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: speed-rebaseline
           path: |
             ${{ steps.measure.outputs.temp }}/measurement.json
-            ${{ steps.measure.outputs.temp }}/packages.json
           if-no-files-found: error
 
   push:
@@ -225,7 +196,7 @@ jobs:
           name: speed-rebaseline
           path: ${{ steps.data.outputs.dir }}
 
-      - name: Push the pins and the rebaseline to the pull request branch
+      - name: Push the rebaseline to the pull request branch
         env:
           DOCS_HUB_MASTER_PUSH_DEPLOY_KEY: ${{ secrets.DOCS_HUB_MASTER_PUSH_DEPLOY_KEY || secrets.MASTER_PUSH_DEPLOY_KEY }}
           DOCS_HUB_REPO: ${{ github.repository }}
@@ -269,12 +240,6 @@ jobs:
           fi
           git -C "$repo" config user.name 'github-actions[bot]'
           git -C "$repo" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          python3 -I "$scripts/speed_pins.py" packages --pins "$DOCS_HUB_DATA/packages.json" > /dev/null
-          if ! cmp -s "$DOCS_HUB_DATA/packages.json" "$repo/docker/speed/packages.json"; then
-            cp "$DOCS_HUB_DATA/packages.json" "$repo/docker/speed/packages.json"
-            git -C "$repo" add docker/speed/packages.json
-            git -C "$repo" commit -q -m "ci(speed): move the apt snapshot and pins to the new speed image's"
-          fi
           declarations="$(python3 -I "$scripts/speed.py" rebaseline \
             --measurements "$DOCS_HUB_DATA/measurement.json" --budget "$repo/.github/speed-budget.json")"
           if [ -n "$(git -C "$repo" status --porcelain -- .github/speed-budget.json)" ]; then
@@ -283,8 +248,8 @@ jobs:
               "$declarations" | git -C "$repo" commit -q -F -
           fi
           if [ "$(git -C "$repo" rev-parse HEAD)" = "$head" ]; then
-            echo "::notice::The pins and the budget already match this image: nothing to push"
-            echo "### The pins and the budget already match this image: nothing to push" >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice::The budget already matches this image: nothing to push"
+            echo "### The budget already matches this image: nothing to push" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           git -C "$repo" push origin "HEAD:refs/heads/$DOCS_HUB_BRANCH"
