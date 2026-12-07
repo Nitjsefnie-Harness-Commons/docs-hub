@@ -5,8 +5,9 @@ The speed job installs valgrind and libc6-dbg from a snapshot.debian.org
 source fixed to the timestamp its image was built from. The file holds that
 timestamp and both versions; the job's install step reads them through the
 `sources` and `packages` subcommands. `snapshot` reads the timestamp out of
-an image's own sources file and `write` records a new set, so a digest bump
-can move all three together. Standard library only: it runs under the
+an image's own sources file, `sources --snapshot` names it before any version
+is known and `write` records a new set, so a digest bump can move all three
+together. Standard library only: it runs under the
 image's python3 before anything is installed.
 """
 from __future__ import annotations
@@ -107,8 +108,10 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("snapshot").add_argument("sources", type=Path)
-    for name in ("sources", "packages"):
-        commands.add_parser(name).add_argument("--pins", type=Path, required=True)
+    sources = commands.add_parser("sources").add_mutually_exclusive_group(required=True)
+    sources.add_argument("--pins", type=Path)
+    sources.add_argument("--snapshot")
+    commands.add_parser("packages").add_argument("--pins", type=Path, required=True)
     command = commands.add_parser("write")
     for option in ("snapshot", "valgrind", "libc6", "libc6-dbg-candidate"):
         command.add_argument(f"--{option}", required=True)
@@ -122,7 +125,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "snapshot":
             print(image_snapshot(args.sources))
         elif args.command == "sources":
-            sys.stdout.write(_SOURCES.format(snapshot=load(args.pins)["snapshot"]))
+            snapshot = load(args.pins)["snapshot"] if args.pins else args.snapshot
+            if not _TIMESTAMP.fullmatch(snapshot):
+                raise PinsError(f"--snapshot {snapshot!r} is not a snapshot timestamp")
+            sys.stdout.write(_SOURCES.format(snapshot=snapshot))
         elif args.command == "packages":
             pins = load(args.pins)
             print(f"valgrind={pins['valgrind']}\nlibc6-dbg={pins['libc6-dbg']}")
