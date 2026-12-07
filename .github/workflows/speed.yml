@@ -78,11 +78,13 @@ jobs:
         env:
           DOCS_HUB_APT_SOURCES: /etc/apt/sources.list.d/debian.sources
         run: |
+          : "${DOCS_HUB_APT_SOURCES:?set DOCS_HUB_APT_SOURCES to the deb822 file to write}"
           EVIDENCE="$RUNNER_TEMP/apt-evidence"
           echo "evidence=$EVIDENCE" >> "$GITHUB_OUTPUT"
-          python3 scripts/ci/speed_pins.py sources --pins docker/speed/packages.json > "$DOCS_HUB_APT_SOURCES"
+          python3 scripts/ci/speed_pins.py sources --pins docker/speed/packages.json > "$RUNNER_TEMP/debian.sources"
           pins="$(python3 scripts/ci/speed_pins.py packages --pins docker/speed/packages.json)"
           mapfile -t counted <<< "$pins"
+          mv "$RUNNER_TEMP/debian.sources" "$DOCS_HUB_APT_SOURCES"
           python3 scripts/ci/bounded_apt.py --budget 120 --evidence "$EVIDENCE/update" -- apt-get update --error-on=any -o Acquire::Retries=0 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
           python3 scripts/ci/bounded_apt.py --budget 420 --evidence "$EVIDENCE/install" -- apt-get install -o Acquire::Retries=0 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -y --no-install-recommends git postgresql-client "${counted[@]}"
           # The runner owns the workspace; git runs as root.

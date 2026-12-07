@@ -97,7 +97,10 @@ def write(out: Path, snapshot: str, valgrind: str, libc6: str, libc6_dbg: str) -
         raise PinsError(f"{out}: libc6-dbg candidate {libc6_dbg!r} is not the image's "
                         f"libc6 {libc6!r}; libc6-dbg depends on that exact version")
     pins = _check(out, {"snapshot": snapshot, "valgrind": valgrind, "libc6-dbg": libc6})
-    out.write_text(json.dumps(pins, indent=2) + "\n", encoding="utf-8")
+    try:
+        out.write_text(json.dumps(pins, indent=2) + "\n", encoding="utf-8")
+    except OSError as error:
+        raise PinsError(f"{out}: cannot write: {error}") from error
 
 
 def _parser() -> argparse.ArgumentParser:

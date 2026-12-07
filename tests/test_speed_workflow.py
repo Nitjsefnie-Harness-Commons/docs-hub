@@ -7,6 +7,7 @@ scripts/ci/speed_base.py against a real repository.
 # pylint: disable=protected-access  # Shares the ratchet-push suite's bash and git helpers.
 from __future__ import annotations
 
+import json
 import os
 import re
 import shlex
@@ -66,7 +67,8 @@ def _run_step(name: str, cwd: Path, runner: Path, env: dict[str, str],
     script = runner / "step.sh"
     script.write_text(_step(name)["run"], encoding="utf-8", newline="\n")
     inherited = {key: value for key, value in os.environ.items()
-                 if key not in _EVENT and not key.startswith(("GIT_", "STUB_"))}
+                 if key not in _EVENT and key != "DOCS_HUB_APT_SOURCES"
+                 and not key.startswith(("GIT_", "STUB_"))}
     if path is not None:
         inherited["PATH"] = f"{path}{os.pathsep}{os.environ['PATH']}"
     return subprocess.run(
@@ -276,54 +278,95 @@ exec PYTHON "$@"
 """
 
 
-def _install(tmp_path: Path, pins: str | None = None,
-             fail: str = "") -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
+def _install(tmp_path: Path, pins: str | None = None, fail: str = "",
+             existing: str | None = None, sources: str | None = "default",
+             ) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
+    """Run the install step; `sources` None leaves DOCS_HUB_APT_SOURCES out, "default" is a
+    file in tmp_path, anything else is the value given. The host's /etc is never named."""
     repo, runner, log = tmp_path / "repo", tmp_path / "runner", tmp_path / "calls.log"
     (repo / "scripts/ci").mkdir(parents=True)
     (repo / "docker/speed").mkdir(parents=True)
     shutil.copyfile(f._REPO / "scripts/ci/speed_pins.py", repo / "scripts/ci/speed_pins.py")
     (repo / "docker/speed/packages.json").write_text(
         _PINS_FILE.read_text(encoding="utf-8") if pins is None else pins, encoding="utf-8")
+    if existing is not None:
+        (tmp_path / "debian.sources").write_text(existing, encoding="utf-8")
     _stub(tmp_path / "bin/python3", log, _PYTHON3.replace("PYTHON", shlex.quote(sys.executable)))
     runner.mkdir()
+    target = {} if sources is None else {
+        "DOCS_HUB_APT_SOURCES":
+            str(tmp_path / "debian.sources") if sources == "default" else sources}
     done = _run_step(_INSTALL, repo, runner, {
-        "DOCS_HUB_APT_SOURCES": str(tmp_path / "debian.sources"), "HOME": str(tmp_path),
-        "GITHUB_WORKSPACE": str(repo), "STUB_SEEN": str(tmp_path / "seen"),
-        "STUB_FAIL": fail}, tmp_path / "bin")
+        **target, "HOME": str(tmp_path), "GITHUB_WORKSPACE": str(repo),
+        "STUB_SEEN": str(tmp_path / "seen"), "STUB_FAIL": fail}, tmp_path / "bin")
     return done, _calls(log)
 
 
-def test_the_install_step_writes_the_pinned_sources_then_installs_the_pinned_versions(
-        tmp_path: Path) -> None:
-    done, calls = _install(tmp_path)
-    assert done.returncode == 0, done.stdout + done.stderr
+def _expected_install(tmp_path: Path, valgrind: str, libc6_dbg: str) -> list[list[str]]:
     evidence = f"{tmp_path}/runner/apt-evidence"
     apt = ["-o", "Acquire::Retries=0", "-o", "Acquire::http::Timeout=30",
            "-o", "Acquire::https::Timeout=30"]
-    assert calls == [
+    return [
         ["--budget", "120", "--evidence", f"{evidence}/update", "--", "apt-get", "update",
          "--error-on=any", *apt],
         ["--budget", "420", "--evidence", f"{evidence}/install", "--", "apt-get", "install",
          *apt, "-y", "--no-install-recommends", "git", "postgresql-client",
-         "valgrind=1:3.24.0-3", "libc6-dbg=2.41-12+deb13u5"]]
+         f"valgrind={valgrind}", f"libc6-dbg={libc6_dbg}"]]
+
+
+def _check_install(tmp_path: Path, done: subprocess.CompletedProcess[str],
+                   calls: list[list[str]], snapshot: str, valgrind: str, libc6_dbg: str) -> None:
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert calls == _expected_install(tmp_path, valgrind, libc6_dbg)
     # The sources were in place before the first apt command, not just by the end.
-    expected = sp.SOURCES.format(ts="20261123T000000Z")
+    expected = sp.SOURCES.format(ts=snapshot)
     assert (tmp_path / "seen-update").read_text(encoding="utf-8") == expected
     assert (tmp_path / "debian.sources").read_text(encoding="utf-8") == expected
-    assert _outputs(tmp_path / "runner") == {"evidence": evidence}
+    assert not (tmp_path / "runner/debian.sources").exists()
+    assert _outputs(tmp_path / "runner") == {"evidence": f"{tmp_path}/runner/apt-evidence"}
     assert str(tmp_path / "repo") in (tmp_path / ".gitconfig").read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("pins, fail", [
-    ('{"snapshot": "20261123T000000Z", "valgrind": "(none)", "libc6-dbg": "2.41-1"}', ""),
-    (None, "sources"), (None, "packages")])
-def test_the_install_step_fails_before_any_apt_command_when_the_pins_cannot_be_read(
-        tmp_path: Path, pins: str | None, fail: str) -> None:
-    done, calls = _install(tmp_path, pins, fail)
+def test_the_install_step_installs_what_the_committed_pins_file_holds(tmp_path: Path) -> None:
+    pins = json.loads(_PINS_FILE.read_text(encoding="utf-8"))
+    done, calls = _install(tmp_path)
+    _check_install(tmp_path, done, calls, pins["snapshot"], pins["valgrind"], pins["libc6-dbg"])
+
+
+def test_the_install_step_writes_todays_sources_and_installs_todays_versions(
+        tmp_path: Path) -> None:
+    done, calls = _install(tmp_path, sp.FILE)
+    _check_install(tmp_path, done, calls, "20261123T000000Z", "1:3.24.0-3", "2.41-12+deb13u5")
+
+
+@pytest.mark.parametrize("pins, fail, markers", [
+    ('{"snapshot": "20261123T000000Z", "valgrind": "(none)", "libc6-dbg": "2.41-1"}', "",
+     ("speed-pins:", "packages.json", "valgrind")),
+    (None, "sources", ("stub: speed_pins sources failed",)),
+    (None, "packages", ("stub: speed_pins packages failed",))])
+def test_unreadable_pins_fail_the_install_step_before_apt_and_leave_the_target(
+        tmp_path: Path, pins: str | None, fail: str, markers: tuple[str, ...]) -> None:
+    done, calls = _install(tmp_path, pins, fail, existing="ORIGINAL\n")
     assert done.returncode != 0, done.stdout + done.stderr
     assert calls == []
     assert not (tmp_path / "seen-update").exists()
-    assert "packages.json" in done.stderr or "stub: speed_pins" in done.stderr
+    assert (tmp_path / "debian.sources").read_text(encoding="utf-8") == "ORIGINAL\n"
+    for marker in markers:
+        assert marker in done.stderr, (marker, done.stderr)
+
+
+@pytest.mark.parametrize("sources", [None, ""])
+def test_the_install_step_without_a_sources_path_fails_before_any_write_or_apt_command(
+        tmp_path: Path, sources: str | None) -> None:
+    done, calls = _install(tmp_path, sources=sources)
+    assert done.returncode != 0
+    assert "set DOCS_HUB_APT_SOURCES to the deb822 file to write" in done.stderr, done.stderr
+    assert calls == []
+    # Only the fixture inputs and the step script exist: nothing was written anywhere else.
+    assert sorted(path.relative_to(tmp_path).as_posix()
+                  for path in tmp_path.rglob("*") if path.is_file()) == [
+        "bin/python3", "repo/docker/speed/packages.json", "repo/scripts/ci/speed_pins.py",
+        "runner/step.sh"]
 
 
 def test_the_install_step_names_its_sources_file_through_env_alone() -> None:
@@ -331,3 +374,4 @@ def test_the_install_step_names_its_sources_file_through_env_alone() -> None:
     assert step["id"] == "apt"
     assert step["env"] == {"DOCS_HUB_APT_SOURCES": "/etc/apt/sources.list.d/debian.sources"}
     assert "${{" not in step["run"]
+    assert step["run"].splitlines()[0].startswith(': "${DOCS_HUB_APT_SOURCES:?')
