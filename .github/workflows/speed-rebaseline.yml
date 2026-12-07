@@ -66,14 +66,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DOCS_HUB_REPO: ${{ github.repository }}
           DOCS_HUB_SHA: ${{ steps.head.outputs.sha }}
+          DOCS_HUB_BRANCH: ${{ steps.head.outputs.branch }}
         run: |
           # The speed leg uploads speed-measurement even when its budget check fails.
+          # gh's --jq reads env (cli/go-gh pkg/jq); a run of another head branch measured another merge.
           run_id="$(gh api -H 'Cache-Control: no-cache' \
             "repos/$DOCS_HUB_REPO/actions/workflows/ci-gate.yml/runs?event=pull_request&status=completed&head_sha=$DOCS_HUB_SHA&per_page=100" \
-            --jq '.workflow_runs | max_by(.created_at) | .id // empty')"
+            --jq '[.workflow_runs[] | select(.head_repository.full_name == env.DOCS_HUB_REPO and .head_branch == env.DOCS_HUB_BRANCH)] | max_by(.created_at) | .id // empty')"
           case "$run_id" in
             ''|*[!0123456789]*)
-              echo "no completed ci gate run of $DOCS_HUB_SHA: dispatch again once it completes" >&2
+              echo "no completed ci gate run of $DOCS_HUB_SHA from $DOCS_HUB_REPO branch $DOCS_HUB_BRANCH: dispatch again once it completes" >&2
               exit 1 ;;
           esac
           names="$(gh api -H 'Cache-Control: no-cache' --paginate \
@@ -173,22 +175,23 @@ jobs:
             exit 1
           fi
           git -C "$repo" cat-file blob "$base_blob" > "$work/speed-budget.json"
+          mismatch="$(python3 -I "$DOCS_HUB_TRUSTED/scripts/ci/speed.py" mismatch \
+            --measurements "$DOCS_HUB_DATA/measurement.json" --budget "$work/speed-budget.json")"
+          # Count drift on the budget's own toolchain is the budget gate's to judge.
+          if [ "$mismatch" != true ]; then
+            echo "the measured toolchain is the merge base budget's (speed.py mismatch: $mismatch): this pull request needs no rebaseline" >&2
+            exit 1
+          fi
+          # A changed toolchain leaf always declares, so the body is never empty.
           declarations="$(python3 -I "$DOCS_HUB_TRUSTED/scripts/ci/speed.py" rebaseline \
             --measurements "$DOCS_HUB_DATA/measurement.json" --budget "$work/speed-budget.json")"
           blob="$(git -C "$repo" hash-object -w "$work/speed-budget.json")"
-          if [ "$blob" = "$base_blob" ]; then
-            echo "::notice::The budget already matches this image: nothing to push"
-            echo "### The budget already matches this image: nothing to push" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
           # The head's tree with the budget replaced by a regular file, through a scratch index.
           GIT_INDEX_FILE="$work/index" git -C "$repo" read-tree "$head"
           GIT_INDEX_FILE="$work/index" git -C "$repo" update-index --cacheinfo "100644,$blob,$budget"
           tree="$(GIT_INDEX_FILE="$work/index" git -C "$repo" write-tree)"
-          {
-            echo 'chore(speed): rebaseline the speed budget for the new toolchain'
-            if [ -n "$declarations" ]; then printf '\n%s\n' "$declarations"; fi
-          } > "$work/message"
+          printf '%s\n\n%s\n' 'chore(speed): rebaseline the speed budget for the new toolchain' \
+            "$declarations" > "$work/message"
           git -C "$repo" config user.name 'github-actions[bot]'
           git -C "$repo" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           commit="$(git -C "$repo" commit-tree "$tree" -p "$head" -F "$work/message")"

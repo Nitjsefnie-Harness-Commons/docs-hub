@@ -52,6 +52,26 @@ def test_every_checkout_disables_persisted_credentials():
         assert step.get("with", {}).get("persist-credentials") is False, (filename, job_name)
 
 
+def _fixed_environment(job: dict[str, Any]) -> bool:
+    environment = job.get("environment")
+    name = environment.get("name") if isinstance(environment, dict) else environment
+    return isinstance(name, str) and "${{" not in name
+
+
+def test_no_checkout_in_a_fixed_environment_job_names_another_ref():
+    # A job holding a fixed environment's secrets checks out only the ref that started it.
+    guarded = [
+        (path.name, job_name, step)
+        for path in sorted((_REPO / ".github/workflows").glob("*"))
+        for job_name, job in _workflow(path.name)["jobs"].items() if _fixed_environment(job)
+        for step in job.get("steps", [])
+        if step.get("uses", "").partition("@")[0] == "actions/checkout"
+    ]
+    assert guarded, "No checkout in a fixed-environment job: the invariant checks nothing"
+    for filename, job_name, step in guarded:
+        assert not {"ref", "repository"} & set(step.get("with", {})), (filename, job_name)
+
+
 def test_release_build_is_read_only_and_hands_off_artifact():
     workflow = _workflow("release.yml")
     assert workflow["permissions"] == {"contents": "read"}

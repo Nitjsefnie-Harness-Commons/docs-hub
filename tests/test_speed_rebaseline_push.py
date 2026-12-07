@@ -68,9 +68,11 @@ def _commit_symlink(repo: Path, rel: str, target: str) -> None:
 
 
 def _seed(tmp_path: Path, *branch_commits: dict[str, str],
-          link: tuple[str, str] | None = None, budget: bool = True) -> tuple[Path, str, str]:
+          link: tuple[str, str] | None = None, budget: bool = True,
+          later_master: dict[str, str] | None = None) -> tuple[Path, str, str]:
     """A bare origin: master, and the pull request branch bumping the image. Both
-    trees carry a speed.py and json.py that fail if the push step ran them."""
+    trees carry a speed.py and json.py that fail if the push step ran them;
+    `later_master` lands on master after the branch forked."""
     seed, origin = tmp_path / "seed", tmp_path / "origin/example/repository.git"
     seed.mkdir()
     subprocess.run(["git", "init", "-q", "-b", "master", str(seed)], check=True)
@@ -83,16 +85,22 @@ def _seed(tmp_path: Path, *branch_commits: dict[str, str],
         _commit(seed, "bump the speed image", files)
     if link:
         _commit_symlink(seed, *link)
+    if later_master:
+        _run_git(seed, "checkout", "-q", "-f", "master")
+        _commit(seed, "move master", later_master)
     subprocess.run(["git", "clone", "-q", "--bare", str(seed), str(origin)], check=True)
     return origin, rp._git(origin, "rev-parse", "master"), rp._git(origin, "rev-parse", _BRANCH)
 
 
-def _artifact(tmp_path: Path, toolchain: dict[str, str] | None = None,
+def _artifact(tmp_path: Path, origin: Path, toolchain: dict[str, str] | None = None,
               counts: dict[str, int] | None = None) -> None:
+    # A pull_request run's speed.py measure records $GITHUB_SHA, the run's merge commit.
+    merge = _run_git(origin, "commit-tree", f"{_BRANCH}^{{tree}}", "-p", "master", "-p", _BRANCH,
+                     "-m", "Merge into master")
     data = tmp_path / "data"
     data.mkdir()
     (data / "measurement.json").write_text(json.dumps({
-        "schema_version": 1, "base_sha": None, "toolchain": toolchain or _BUMPED,
+        "schema_version": 1, "base_sha": merge, "toolchain": toolchain or _BUMPED,
         "counts": counts or _RAISED, "wall_seconds": {}}), encoding="utf-8")
 
 
@@ -165,7 +173,7 @@ _BUMP = ("bump the speed image", ["docker/speed/Dockerfile"])
 
 def test_a_toolchain_bump_lands_one_declared_rebaseline(tmp_path: Path) -> None:
     origin, master, head = _seed(tmp_path)
-    _artifact(tmp_path)
+    _artifact(tmp_path, origin)
     done = _push(tmp_path, head)
     assert done.returncode == 0, done.stdout + done.stderr
     assert _landed(origin, master) == [_BUMP, _BUDGET_COMMIT]
@@ -187,22 +195,26 @@ def test_a_toolchain_bump_lands_one_declared_rebaseline(tmp_path: Path) -> None:
     assert f"not relaxed against merge base {master}" in judged.stdout
 
 
-def test_lowered_counts_alone_land_without_a_body(tmp_path: Path) -> None:
-    origin, master, head = _seed(tmp_path)
-    _artifact(tmp_path, toolchain=_TOOLCHAIN, counts={**_COUNTS, "cli.text": 4_000_000})
+def test_the_merge_bases_budget_is_rebaselined_not_the_default_branch_tip(
+        tmp_path: Path) -> None:
+    moved = _budget({**_TOOLCHAIN, "python": "3.15.9"}, {**_COUNTS, "service.publish": 1_200_000})
+    origin, _, head = _seed(tmp_path, later_master={_BUDGET: moved})
+    _artifact(tmp_path, origin)
     done = _push(tmp_path, head)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert _landed(origin, master) == [_BUMP, _BUDGET_COMMIT]
-    assert _message(origin) == _BUDGET_COMMIT[0] + "\n"
+    assert rp._git(origin, "rev-parse", f"{_BRANCH}^") == head
+    # The tip would declare python's move and no publish raise; the merge base declares these.
+    assert _message(origin) == "\n".join([_BUDGET_COMMIT[0], "", *_DECLARATIONS]) + "\n"
+    assert rp._git(origin, "show", f"{_BRANCH}:{_BUDGET}") + "\n" == _budget(_BUMPED, _RAISED)
 
 
-def test_nothing_to_change_pushes_nothing_and_says_so(tmp_path: Path) -> None:
+@pytest.mark.parametrize("counts", [_COUNTS, {**_COUNTS, "cli.text": 4_000_000}, _RAISED])
+def test_a_measurement_on_the_budgets_own_toolchain_is_refused(
+        tmp_path: Path, counts: dict[str, int]) -> None:
+    # Count drift on an unchanged toolchain is no rebaseline: the ordinary budget gate judges it.
     origin, _, head = _seed(tmp_path)
-    _artifact(tmp_path, toolchain=_TOOLCHAIN, counts=_COUNTS)
-    done = _push(tmp_path, head)
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert rp._git(origin, "rev-parse", _BRANCH) == head
-    assert "nothing to push" in (tmp_path / "summary").read_text(encoding="utf-8")
+    _artifact(tmp_path, origin, toolchain=_TOOLCHAIN, counts=counts)
+    _refused(tmp_path, origin, head, head, "needs no rebaseline")
 
 
 def _refused(tmp_path: Path, origin: Path, head: str, sha: str, complaint: str,
@@ -215,7 +227,7 @@ def _refused(tmp_path: Path, origin: Path, head: str, sha: str, complaint: str,
 
 def test_an_empty_deploy_key_is_refused_before_anything_is_fetched(tmp_path: Path) -> None:
     origin, _, head = _seed(tmp_path)
-    _artifact(tmp_path)
+    _artifact(tmp_path, origin)
     _refused(tmp_path, origin, head, head, "missing its secret", key="")
     assert not (tmp_path / "rebaseline-work").exists()
 
@@ -224,7 +236,7 @@ def test_an_empty_deploy_key_is_refused_before_anything_is_fetched(tmp_path: Pat
 def test_a_work_directory_the_step_did_not_create_is_refused(
         tmp_path: Path, existing: str) -> None:
     origin, _, head = _seed(tmp_path)
-    _artifact(tmp_path)
+    _artifact(tmp_path, origin)
     (tmp_path / "elsewhere").mkdir()
     work = tmp_path / "rebaseline-work"
     if existing == "directory":
@@ -237,7 +249,7 @@ def test_a_work_directory_the_step_did_not_create_is_refused(
 
 def test_a_head_that_moved_since_the_measurement_is_refused(tmp_path: Path) -> None:
     origin, master, head = _seed(tmp_path, {"README": "later\n"})
-    _artifact(tmp_path)
+    _artifact(tmp_path, origin)
     measured = rp._git(origin, "rev-parse", f"{head}^")
     assert measured != master
     _refused(tmp_path, origin, head, measured, "the pull request head moved; dispatch again")
@@ -245,13 +257,13 @@ def test_a_head_that_moved_since_the_measurement_is_refused(tmp_path: Path) -> N
 
 def test_a_branch_that_already_rebaselined_is_refused(tmp_path: Path) -> None:
     origin, _, head = _seed(tmp_path, {_BUDGET: _budget(_BUMPED, _COUNTS)})
-    _artifact(tmp_path)
+    _artifact(tmp_path, origin)
     _refused(tmp_path, origin, head, head, "Keep exactly one rebaseline commit")
 
 
 def test_a_merge_base_without_a_budget_is_refused(tmp_path: Path) -> None:
     origin, _, head = _seed(tmp_path, {_BUDGET: _budget(_TOOLCHAIN, _COUNTS)}, budget=False)
-    _artifact(tmp_path)
+    _artifact(tmp_path, origin)
     _refused(tmp_path, origin, head, head, "has no .github/speed-budget.json")
 
 
@@ -265,7 +277,7 @@ def test_a_symlinked_budget_path_redirects_no_write(
     else:
         victim.mkdir()
     origin, _, head = _seed(tmp_path, link=(link, str(victim)))
-    _artifact(tmp_path)
+    _artifact(tmp_path, origin)
     _refused(tmp_path, origin, head, head, "Keep exactly one rebaseline commit")
     if victim.is_dir():
         assert not list(victim.iterdir())
@@ -277,7 +289,7 @@ def test_a_symlinked_budget_with_the_base_blob_becomes_a_regular_file(tmp_path: 
     # A link whose target text is the base budget's bytes has the base blob's id.
     origin, master, head = _seed(tmp_path, link=(_BUDGET, _budget(_TOOLCHAIN, _COUNTS)))
     assert rp._git(origin, "ls-tree", head, _BUDGET).startswith("120000 blob ")
-    _artifact(tmp_path)
+    _artifact(tmp_path, origin)
     done = _push(tmp_path, head)
     assert done.returncode == 0, done.stdout + done.stderr
     assert rp._git(origin, "ls-tree", _BRANCH, _BUDGET).startswith("100644 blob ")
@@ -287,14 +299,14 @@ def test_a_symlinked_budget_with_the_base_blob_becomes_a_regular_file(tmp_path: 
 
 def test_an_artifact_without_its_measurement_is_refused(tmp_path: Path) -> None:
     origin, _, head = _seed(tmp_path)
-    _artifact(tmp_path)
+    _artifact(tmp_path, origin)
     (tmp_path / "data/measurement.json").unlink()
     _refused(tmp_path, origin, head, head, "measurement")
 
 
 def test_a_rejected_push_fails_the_step(tmp_path: Path) -> None:
     origin, _, head = _seed(tmp_path)
-    _artifact(tmp_path)
+    _artifact(tmp_path, origin)
     hook = origin / "hooks/pre-receive"
     hook.write_text("#!/bin/sh\necho refused by the remote >&2\nexit 1\n", encoding="utf-8")
     hook.chmod(0o755)
@@ -305,7 +317,7 @@ def test_a_branch_that_moved_before_the_push_is_never_overwritten(tmp_path: Path
     # Kills a --force or +refspec push: the concurrent commit is not the rebaseline's parent.
     origin, _, head = _seed(tmp_path)
     concurrent = _run_git(origin, "commit-tree", f"{head}^{{tree}}", "-p", head, "-m", "later")
-    _artifact(tmp_path)
+    _artifact(tmp_path, origin)
     done = _push(tmp_path, head, moved_to=concurrent)
     assert done.returncode != 0, done.stdout + done.stderr
     assert rp._git(origin, "rev-parse", _BRANCH) == concurrent
