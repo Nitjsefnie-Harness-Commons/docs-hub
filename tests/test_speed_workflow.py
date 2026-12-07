@@ -1,8 +1,10 @@
 """speed.yml's apt install and paired base measurement, executed with stubs.
 
-Each step runs as GitHub runs it in this container job (`sh -e {0}`), with a
-recording stub for every interpreter and apt tool it calls; base resolution
-runs the real scripts/ci/speed_base.py against a real repository.
+Each step runs under the shell GitHub gives it: `sh -e {0}` for a step of a
+container job, such as speed.yml's, and `bash -e {0}` for other jobs' steps,
+such as speed-rebaseline.yml's (`_run_step`), with a recording stub for every
+interpreter and apt tool it calls; base resolution runs the real
+scripts/ci/speed_base.py against a real repository.
 """
 # pylint: disable=protected-access  # Shares the budget suite's git helpers.
 from __future__ import annotations
