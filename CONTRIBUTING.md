@@ -231,20 +231,30 @@ request's tree: it compares budget blob ids only and builds its commit with
 git plumbing. It pushes one `github-actions[bot]` commit,
 `chore(speed): rebaseline the speed budget for the new toolchain`, that
 changes the budget alone, as a regular file, with the printed
-`Budget-Raise:` lines as its body, and never force-pushes. It refuses a pull
-request that is not open or whose head is in a fork or is the default
-branch; a head with no completed `ci gate` run from this repository and
+`Budget-Raise:` lines as its body, and never force-pushes, so a branch
+that moved after its fetch rejects the push. Besides a failed API or git
+call, it refuses a `pr` input that is not a pull request number; a pull
+request that is not open, whose head is in a fork or is the default
+branch, or whose head does not read as a full commit id and a branch
+name; a head with no completed `ci gate` run from this repository and
 that branch, or whose newest such run carries no unexpired
-`speed-measurement` artifact; a branch that moved after the dispatch read
-its head (dispatch again); a merge base with `master` that has no
-`.github/speed-budget.json`; a branch whose budget blob already differs
-from its merge base's (drop that commit first, as below); a branch whose
-merge base's budget blob is no longer `master`'s, because a tighten or
-another rebaseline landed on `master` after the fork (update the branch
+`speed-measurement` artifact; an artifact or work directory that already
+exists on the runner; an empty deploy key; a branch that moved after the
+dispatch read its head (dispatch again); a merge base with `master` that
+has no `.github/speed-budget.json`; a branch whose budget blob already
+differs from its merge base's (drop that commit first, as below); a branch
+whose merge base's budget blob is no longer `master`'s, because a tighten
+or another rebaseline landed on `master` after the fork (update the branch
 from `master` first, then dispatch again once its `ci gate` run
-completes); and a measurement whose toolchain is the merge base budget's (`speed.py
-mismatch` prints `false`): count drift on an unchanged toolchain is the
-budget check's to judge, not a rebaseline.
+completes); an artifact without `measurement.json`, or a measurement or
+merge base budget `master`'s `speed.py` cannot read (malformed JSON, a
+count that is not a positive integer); a measurement whose toolchain is
+the merge base budget's (`speed.py mismatch` prints `false`): count drift
+on an unchanged toolchain is the budget check's to judge, not a
+rebaseline; and a measurement whose workload set is not the one `master`'s
+`speed.py` measures. A pull request that adds or removes a workload as
+well as moving the toolchain therefore takes the hand route below, with
+its own `speed.py`.
 
 By hand, the fallback, work from a checkout of that pull request's branch:
 
