@@ -238,8 +238,11 @@ that branch, or whose newest such run carries no unexpired
 `speed-measurement` artifact; a branch that moved after the dispatch read
 its head (dispatch again); a merge base with `master` that has no
 `.github/speed-budget.json`; a branch whose budget blob already differs
-from its merge base's (drop that commit first, as below); and a
-measurement whose toolchain is the merge base budget's (`speed.py
+from its merge base's (drop that commit first, as below); a branch whose
+merge base's budget blob is no longer `master`'s, because a tighten or
+another rebaseline landed on `master` after the fork (update the branch
+from `master` first, then dispatch again once its `ci gate` run
+completes); and a measurement whose toolchain is the merge base budget's (`speed.py
 mismatch` prints `false`): count drift on an unchanged toolchain is the
 budget check's to judge, not a rebaseline.
 
