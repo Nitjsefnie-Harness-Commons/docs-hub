@@ -15,7 +15,7 @@ pytestmark = pytest.mark.portable
 
 _PINS = f._REPO / "docker/speed/packages.json"
 _SNAPSHOT = "20261123T000000Z"
-_FILE = ('{\n  "snapshot": "20261123T000000Z",\n  "valgrind": "1:3.24.0-3",\n'
+FILE = ('{\n  "snapshot": "20261123T000000Z",\n  "valgrind": "1:3.24.0-3",\n'
          '  "libc6-dbg": "2.41-12+deb13u5"\n}\n')
 # What the speed job's install step wrote from a heredoc before the pins moved out.
 SOURCES = """Types: deb
@@ -44,6 +44,20 @@ URIs: mirror+file:///etc/apt/mirrors/debian-security.list
 Suites: trixie-security
 Components: main
 """
+_HEREDOC = """Types: deb
+URIs: https://snapshot.debian.org/archive/debian/20261123T000000Z
+Suites: trixie trixie-updates
+Components: main
+Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
+Check-Valid-Until: no
+
+Types: deb
+URIs: https://snapshot.debian.org/archive/debian-security/20261123T000000Z
+Suites: trixie-security
+Components: main
+Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
+Check-Valid-Until: no
+"""
 Run = Callable[..., tuple[int, str, str]]
 
 
@@ -70,14 +84,23 @@ def _pins(tmp_path: Path, **override: object) -> Path:
     return path
 
 
-def test_the_committed_pins_are_todays_in_the_documented_shape(run: Run) -> None:
-    assert _PINS.read_text(encoding="utf-8") == _FILE
+def test_the_committed_pins_are_valid_in_the_documented_shape(run: Run) -> None:
+    # Values move with every speed-image bump, so none is pinned here.
+    text = _PINS.read_text(encoding="utf-8")
+    pins = json.loads(text)
+    assert list(pins) == ["snapshot", "valgrind", "libc6-dbg"]
+    assert text == json.dumps(pins, indent=2) + "\n"
     assert run("packages", "--pins", _PINS) == (
+        0, f"valgrind={pins['valgrind']}\nlibc6-dbg={pins['libc6-dbg']}\n", "")
+    assert run("sources", "--pins", _PINS) == (0, SOURCES.format(ts=pins["snapshot"]), "")
+
+
+def test_todays_pins_give_the_heredoc_and_arguments_the_step_had(
+        run: Run, tmp_path: Path) -> None:
+    pins = _pins(tmp_path)
+    assert run("packages", "--pins", pins) == (
         0, "valgrind=1:3.24.0-3\nlibc6-dbg=2.41-12+deb13u5\n", "")
-
-
-def test_sources_for_the_committed_pins_are_the_heredoc_the_step_had(run: Run) -> None:
-    assert run("sources", "--pins", _PINS) == (0, SOURCES.format(ts=_SNAPSHOT), "")
+    assert run("sources", "--pins", pins) == (0, _HEREDOC, "")
 
 
 def test_sources_carry_the_files_snapshot_in_both_uris(run: Run, tmp_path: Path) -> None:
@@ -119,6 +142,14 @@ def test_a_pins_file_that_is_not_a_json_object_is_refused(
     code, out, err = run("packages", "--pins", path)
     assert (code, out) == (1, "")
     assert str(path) in err and complaint in err
+
+
+def test_a_pins_file_that_is_not_utf8_is_refused(run: Run, tmp_path: Path) -> None:
+    path = tmp_path / "packages.json"
+    path.write_bytes(b'{"snapshot": "\xff"}')
+    code, out, err = run("packages", "--pins", path)
+    assert (code, out) == (1, "")
+    assert str(path) in err and "cannot read" in err
 
 
 def test_a_missing_pins_file_is_refused(run: Run, tmp_path: Path) -> None:
@@ -199,3 +230,10 @@ def test_write_refuses_what_it_could_not_pin(
 def test_a_candidate_that_differs_from_libc6_names_both(run: Run, tmp_path: Path) -> None:
     _, _, err = _write(run, tmp_path / "packages.json", **{"libc6-dbg-candidate": "2.41-14"})
     assert "2.41-13" in err and "2.41-14" in err
+
+
+def test_write_refuses_a_path_it_cannot_write(run: Run, tmp_path: Path) -> None:
+    out = tmp_path / "no-such-directory" / "packages.json"
+    code, stdout, err = _write(run, out)
+    assert (code, stdout) == (1, "")
+    assert str(out) in err and "cannot write" in err
