@@ -82,6 +82,14 @@ blob store (see `tests/conftest.py`), so it needs a Postgres your user can
 `createdb` on. It does not touch your real data and never contacts the
 network.
 
+The workflow suites run the workflows' own shell steps, so the suite also
+needs `git`, `bash`, `jq` (the stand-in `gh` in
+`tests/test_speed_rebaseline.py` applies each step's `--jq` filter with
+it) and an `sh` that refuses bash syntax, such as Debian's and Ubuntu's
+dash: `tests/test_speed_workflow.py` runs the speed container job's steps
+under `sh -e`, as GitHub does, and fails its canary on a host whose `sh`
+is bash. CI runs those suites on `ubuntu-latest`, which has all of them.
+
 If you change the schema, change `backend/schema.sql` — the tests build
 from it, so a migration that only exists in a live database will pass
 locally for you and fail for everyone else. For a change to an existing
