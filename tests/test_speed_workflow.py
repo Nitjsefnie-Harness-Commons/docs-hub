@@ -62,10 +62,12 @@ def _calls(log: Path) -> list[list[str]]:
     return [line.split("\0")[:-1] for line in log.read_text(encoding="utf-8").splitlines()]
 
 
-def _run_step(name: str, cwd: Path, runner: Path, env: dict[str, str],
+def _run_step(step: str | dict[str, Any], cwd: Path, runner: Path, env: dict[str, str],
               path: Path | None = None) -> subprocess.CompletedProcess[str]:
+    """Run a speed.yml step named `step`, or the step `step` is."""
     script = runner / "step.sh"
-    script.write_text(_step(name)["run"], encoding="utf-8", newline="\n")
+    script.write_text((_step(step) if isinstance(step, str) else step)["run"],
+                      encoding="utf-8", newline="\n")
     inherited = {key: value for key, value in os.environ.items()
                  if key not in _EVENT and key != "DOCS_HUB_APT_SOURCES"
                  and not key.startswith(("GIT_", "STUB_"))}
