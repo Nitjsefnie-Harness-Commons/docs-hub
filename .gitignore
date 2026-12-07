@@ -66,6 +66,7 @@ docker/postgres/17/*
 !docker/speed/
 docker/speed/*
 !docker/speed/Dockerfile
+!docker/speed/packages.json
 
 # --- application ------------------------------------------------------
 !backend/

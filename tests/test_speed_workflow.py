@@ -21,6 +21,7 @@ import yaml
 
 import test_budget_raise as f
 import test_ratchet_push as rp
+import test_speed_pins as sp
 
 _MEASURE = "Measure this commit's workloads"
 _MISMATCH = "Ask whether the toolchain left the budget's"
@@ -252,4 +253,81 @@ def test_the_check_step_refuses_a_missing_budget_chain(tmp_path: Path) -> None:
 def test_the_check_step_reads_the_event_name_through_its_env_alone() -> None:
     step = _step(_CHECK)
     assert _expression(step["env"]["DOCS_HUB_EVENT_NAME"]) == "github.event_name"
+    assert "${{" not in step["run"]
+
+
+_INSTALL = "Install git, the Postgres client and valgrind"
+_PINS_FILE = f._REPO / "docker/speed/packages.json"
+# python3 for the install step: bounded_apt.py is recorded (with the sources file as it
+# stood at the call), speed_pins.py runs for real unless $STUB_FAIL names its subcommand.
+_PYTHON3 = """#!/usr/bin/env bash
+if [ "$1" = scripts/ci/bounded_apt.py ]; then
+  shift
+  printf '%s\\0' "$@" >> "$STUB_LOG"
+  printf '\\n' >> "$STUB_LOG"
+  cp "$DOCS_HUB_APT_SOURCES" "$STUB_SEEN-$7"
+  exit 0
+fi
+if [ "$1 $2" = "scripts/ci/speed_pins.py ${STUB_FAIL:-}" ]; then
+  echo "stub: speed_pins $2 failed" >&2
+  exit 1
+fi
+exec PYTHON "$@"
+"""
+
+
+def _install(tmp_path: Path, pins: str | None = None,
+             fail: str = "") -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
+    repo, runner, log = tmp_path / "repo", tmp_path / "runner", tmp_path / "calls.log"
+    (repo / "scripts/ci").mkdir(parents=True)
+    (repo / "docker/speed").mkdir(parents=True)
+    shutil.copyfile(f._REPO / "scripts/ci/speed_pins.py", repo / "scripts/ci/speed_pins.py")
+    (repo / "docker/speed/packages.json").write_text(
+        _PINS_FILE.read_text(encoding="utf-8") if pins is None else pins, encoding="utf-8")
+    _stub(tmp_path / "bin/python3", log, _PYTHON3.replace("PYTHON", shlex.quote(sys.executable)))
+    runner.mkdir()
+    done = _run_step(_INSTALL, repo, runner, {
+        "DOCS_HUB_APT_SOURCES": str(tmp_path / "debian.sources"), "HOME": str(tmp_path),
+        "GITHUB_WORKSPACE": str(repo), "STUB_SEEN": str(tmp_path / "seen"),
+        "STUB_FAIL": fail}, tmp_path / "bin")
+    return done, _calls(log)
+
+
+def test_the_install_step_writes_the_pinned_sources_then_installs_the_pinned_versions(
+        tmp_path: Path) -> None:
+    done, calls = _install(tmp_path)
+    assert done.returncode == 0, done.stdout + done.stderr
+    evidence = f"{tmp_path}/runner/apt-evidence"
+    apt = ["-o", "Acquire::Retries=0", "-o", "Acquire::http::Timeout=30",
+           "-o", "Acquire::https::Timeout=30"]
+    assert calls == [
+        ["--budget", "120", "--evidence", f"{evidence}/update", "--", "apt-get", "update",
+         "--error-on=any", *apt],
+        ["--budget", "420", "--evidence", f"{evidence}/install", "--", "apt-get", "install",
+         *apt, "-y", "--no-install-recommends", "git", "postgresql-client",
+         "valgrind=1:3.24.0-3", "libc6-dbg=2.41-12+deb13u5"]]
+    # The sources were in place before the first apt command, not just by the end.
+    expected = sp.SOURCES.format(ts="20261123T000000Z")
+    assert (tmp_path / "seen-update").read_text(encoding="utf-8") == expected
+    assert (tmp_path / "debian.sources").read_text(encoding="utf-8") == expected
+    assert _outputs(tmp_path / "runner") == {"evidence": evidence}
+    assert str(tmp_path / "repo") in (tmp_path / ".gitconfig").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("pins, fail", [
+    ('{"snapshot": "20261123T000000Z", "valgrind": "(none)", "libc6-dbg": "2.41-1"}', ""),
+    (None, "sources"), (None, "packages")])
+def test_the_install_step_fails_before_any_apt_command_when_the_pins_cannot_be_read(
+        tmp_path: Path, pins: str | None, fail: str) -> None:
+    done, calls = _install(tmp_path, pins, fail)
+    assert done.returncode != 0, done.stdout + done.stderr
+    assert calls == []
+    assert not (tmp_path / "seen-update").exists()
+    assert "packages.json" in done.stderr or "stub: speed_pins" in done.stderr
+
+
+def test_the_install_step_names_its_sources_file_through_env_alone() -> None:
+    step = _step(_INSTALL)
+    assert step["id"] == "apt"
+    assert step["env"] == {"DOCS_HUB_APT_SOURCES": "/etc/apt/sources.list.d/debian.sources"}
     assert "${{" not in step["run"]

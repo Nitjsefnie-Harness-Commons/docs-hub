@@ -2,6 +2,7 @@
 # pylint: disable=protected-access  # Shares the sibling suites' loaders and runners.
 from __future__ import annotations
 
+import json
 import shlex
 from pathlib import Path
 from types import ModuleType
@@ -11,6 +12,7 @@ import yaml
 
 import test_release_chain as rc
 import test_speed_gate as f
+import test_speed_workflow as sw
 
 _IMAGE = "python:3.15.1-slim-trixie@sha256:" + "5" * 64
 
@@ -107,11 +109,14 @@ def test_git_is_installed_before_the_checkout_that_needs_it() -> None:
     assert "git" in _install_args(_speed_jobs()["speed"])
 
 
-def test_the_counted_packages_install_at_exact_versions() -> None:
-    words = _install_args(_speed_jobs()["speed"])
+def test_the_counted_packages_install_at_exact_versions(tmp_path: Path) -> None:
+    pins = json.loads((rc._REPO / "docker/speed/packages.json").read_text(encoding="utf-8"))
+    done, calls = sw._install(tmp_path)
+    assert done.returncode == 0, done.stdout + done.stderr
+    install = calls[-1]
     for package in ("valgrind", "libc6-dbg"):
-        assert any(word.startswith(f"{package}=") for word in words), (package, words)
-    assert "--no-install-recommends" in words
+        assert f"{package}={pins[package]}" in install, (package, install)
+    assert "--no-install-recommends" in install
 
 
 def test_dependabot_updates_the_speed_image_within_its_minor() -> None:
