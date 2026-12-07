@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -311,6 +312,18 @@ def test_an_artifact_without_its_measurement_is_refused(tmp_path: Path) -> None:
     _artifact(tmp_path, origin)
     (tmp_path / "data/measurement.json").unlink()
     _refused(tmp_path, origin, head, head, "measurement")
+
+
+@pytest.mark.parametrize("counts, complaint", [
+    ({**_RAISED, "service.extra": 1}, "service.extra, which the runner does not measure"),
+    ({name: _RAISED[name] for name in list(_RAISED)[1:]}, "lacks service.publish"),
+    ({**_RAISED, "cli.text": "many"}, "counts must map workload names to positive integers")])
+def test_a_measurement_the_dispatch_refs_speed_py_cannot_read_is_refused(
+        tmp_path: Path, counts: dict[str, Any], complaint: str) -> None:
+    # Another workload set needs the pull request's own speed.py: the hand route.
+    origin, _, head = _seed(tmp_path)
+    _artifact(tmp_path, origin, counts=counts)
+    _refused(tmp_path, origin, head, head, complaint)
 
 
 def test_a_rejected_push_fails_the_step(tmp_path: Path) -> None:
