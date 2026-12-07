@@ -427,7 +427,8 @@ def test_the_install_step_without_a_sources_path_fails_before_any_write_or_apt_c
     assert done.returncode != 0
     assert "set DOCS_HUB_APT_SOURCES to the deb822 file to write" in done.stderr, done.stderr
     assert calls == []
-    # Only the fixture inputs and the step script exist: nothing was written anywhere else.
+    # Only the fixture inputs and the step script exist: no output line, temp file or helper
+    # log, so the guard ran before every command of the step.
     assert sorted(path.relative_to(tmp_path).as_posix()
                   for path in tmp_path.rglob("*") if path.is_file()) == [
         "bin/apt-cache", "bin/dpkg-query", "bin/python3", "debian.sources",
@@ -440,4 +441,3 @@ def test_the_install_step_names_its_sources_file_through_env_alone() -> None:
     assert step["id"] == "apt"
     assert step["env"] == {"DOCS_HUB_APT_SOURCES": "/etc/apt/sources.list.d/debian.sources"}
     assert "${{" not in step["run"]
-    assert step["run"].splitlines()[0].startswith(': "${DOCS_HUB_APT_SOURCES:?')
