@@ -108,6 +108,27 @@ def test_sources_carry_the_files_snapshot_in_both_uris(run: Run, tmp_path: Path)
     assert (code, out) == (0, SOURCES.format(ts="20270102T030405Z"))
 
 
+def test_sources_for_a_bare_snapshot_are_the_pins_files_sources(run: Run) -> None:
+    # The rebaseline workflow writes them before any version is known.
+    assert run("sources", "--snapshot", "20270102T030405Z") == (
+        0, SOURCES.format(ts="20270102T030405Z"), "")
+
+
+@pytest.mark.parametrize("stamp", ["20270102", "20270102T030405Z\n", "", "latest"])
+def test_a_bare_snapshot_that_is_no_timestamp_is_refused(run: Run, stamp: str) -> None:
+    code, out, err = run("sources", "--snapshot", stamp)
+    assert (code, out) == (1, "")
+    assert "--snapshot" in err and "timestamp" in err
+
+
+@pytest.mark.parametrize("argv", [[], ["--snapshot", _SNAPSHOT, "--pins", _PINS]])
+def test_sources_take_exactly_one_of_a_pins_file_and_a_snapshot(
+        run: Run, argv: list[object]) -> None:
+    with pytest.raises(SystemExit) as refused:
+        run("sources", *argv)
+    assert refused.value.code == 2
+
+
 @pytest.mark.parametrize("override, complaint", [
     ({"snapshot": "20261123"}, "snapshot"),
     ({"snapshot": "20261123T000000Z\n"}, "snapshot"),
