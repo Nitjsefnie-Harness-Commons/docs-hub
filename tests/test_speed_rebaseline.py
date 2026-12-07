@@ -1,4 +1,4 @@
-"""speed-rebaseline.yml: one dispatch rebaselines a speed-image bump.
+"""speed-rebaseline.yml: one dispatch rebaselines a speed-image bump from data alone.
 
 Each step that decides runs under its job's shell with a stand-in at its
 boundary (gh); tests/test_speed_rebaseline_push.py runs the push step against
@@ -19,10 +19,11 @@ import test_release_chain as rc
 import test_speed_workflow as sw
 
 _HEAD = "Read the pull request's head"
+_RUN = "Find the pull request's speed measurement"
 _DATA = "Make a fresh directory for the artifact"
 _PUSH = "Push the rebaseline to the pull request branch"
-_SHARED = (sw._INSTALL, "Build the virtualenv from the speed lock", sw._MEASURE)
 _BRANCH = "dependabot/docker/docker/speed/python-3.15.2"
+_SHA = "a" * 40
 
 
 def _workflow() -> dict[str, Any]:
@@ -52,76 +53,123 @@ def test_the_workflow_is_a_dispatch_taking_a_pull_request_number() -> None:
 def test_the_push_job_is_top_level_in_the_master_push_environment() -> None:
     # An environment secret reads empty in a workflow_call callee.
     jobs = _workflow()["jobs"]
-    assert set(jobs) == {"pr", "measure", "push"}
-    assert jobs["push"]["environment"] == "master-push"
-    assert rc._needs(jobs["push"]) == {"pr", "measure"} and rc._needs(jobs["measure"]) == {"pr"}
-    assert "environment" not in jobs["pr"] and "environment" not in jobs["measure"]
-    assert jobs["pr"]["permissions"] == {"contents": "read", "pull-requests": "read"}
-    assert jobs["measure"]["permissions"] == {"contents": "read"}
-    assert jobs["push"]["permissions"] == {"contents": "read"}
+    assert set(jobs) == {"pr", "push"}
+    assert jobs["push"]["environment"] == "master-push" and "environment" not in jobs["pr"]
+    assert rc._needs(jobs["push"]) == {"pr"}
+    assert jobs["pr"]["permissions"] == {"actions": "read", "pull-requests": "read"}
+    assert jobs["push"]["permissions"] == {"actions": "read", "contents": "read"}
+    assert jobs["pr"]["outputs"] == {
+        "sha": f"${{{{ steps.{_step('pr', _HEAD)['id']}.outputs.sha }}}}",
+        "branch": f"${{{{ steps.{_step('pr', _HEAD)['id']}.outputs.branch }}}}",
+        "run_id": f"${{{{ steps.{_step('pr', _RUN)['id']}.outputs.run_id }}}}"}
 
 
-def test_the_measure_job_runs_the_speed_jobs_steps_in_the_pull_requests_image() -> None:
-    # A consistency check between the two workflows' steps, not a pin of either.
-    for name in _SHARED:
-        assert _step("measure", name) == sw._step(name), name
-    images = next(s for s in rc._workflow("speed.yml")["jobs"]["images"]["steps"]
-                  if s.get("id") == "pins")
-    assert next(s for s in _workflow()["jobs"]["pr"]["steps"] if s.get("id") == "pins") == images
-    speed, measure = rc._workflow("speed.yml")["jobs"]["speed"], _workflow()["jobs"]["measure"]
-    image = "${{ needs.pr.outputs.speed }}"
-    assert measure["env"] == {**speed["env"], "DOCS_HUB_SPEED_IMAGE": image}
-    assert measure["container"] == {**speed["container"], "image": image}
-    assert measure["services"]["postgres"] == {
-        **speed["services"]["postgres"], "image": "${{ needs.pr.outputs.image17 }}"}
-    assert set(_workflow()["jobs"]["pr"]["outputs"]) >= {"sha", "branch", "speed", "image17"}
+def test_the_only_checkout_is_the_dispatch_ref_and_nothing_runs_from_the_pull_request() -> None:
+    # Reads with: for the keys that would aim a checkout at the pull request, not for a pin.
+    steps = [(job, step) for job, body in _workflow()["jobs"].items() for step in body["steps"]]
+    checkouts = [(job, step) for job, step in steps if _action(step) == "actions/checkout"]
+    assert len(checkouts) == 1 and checkouts[0][0] == "push"
+    with_ = checkouts[0][1]["with"]
+    assert not {"ref", "repository"} & set(with_)
+    assert _step("push", _PUSH)["env"]["DOCS_HUB_TRUSTED"] == (
+        "${{ github.workspace }}/" + with_["path"])
+    assert [_action(step) for job, step in steps if "uses" in step] == [
+        "actions/checkout", "actions/download-artifact"]
+    download = next(step for _, step in steps if _action(step) == "actions/download-artifact")
+    assert (download["with"]["name"], download["with"]["path"], download["with"]["run-id"]) == (
+        "speed-measurement", f"${{{{ steps.{_step('push', _DATA)['id']}.outputs.dir }}}}",
+        "${{ needs.pr.outputs.run_id }}")
 
 
-def test_a_full_checkout_precedes_the_venv() -> None:
-    steps = _workflow()["jobs"]["measure"]["steps"]
-    names = [step.get("name") for step in steps]
-    assert [name for name in names if name in _SHARED] == list(_SHARED)
-    assert _action(steps[0]) == "actions/checkout"
-    install, venv = names.index(sw._INSTALL), names.index(_SHARED[1])
-    assert any(_action(step) == "actions/checkout" for step in steps[install:venv])
+def test_the_measurement_is_found_in_the_ci_gate_workflow() -> None:
+    # The step names ci-gate.yml by file; that file is the gate whose speed leg uploads it.
+    assert rc._workflow("ci-gate.yml")["name"] == "ci gate"
+    assert "/actions/workflows/ci-gate.yml/runs?" in _step("pr", _RUN)["run"]
 
 
+# Answers `gh api` as the REST API would for the routes the pr job reads, filtering
+# the runs itself; any other call fails. The API documents no run order, so the
+# runs keep the fixture's.
 _GH = """#!/usr/bin/env python3
-import os, subprocess, sys
+import json, os, subprocess, sys
+from urllib.parse import parse_qsl, urlsplit
 args = sys.argv[1:]
 with open(os.environ["STUB_LOG"], "a", encoding="utf-8") as log:
     print(*args, file=log)
-jq = args[args.index("--jq") + 1] if "--jq" in args else "."
-rest = [arg for arg in args[1:] if arg not in ("--jq", jq)]
-if args[:1] == ["api"] and rest == [os.environ["STUB_URL"]]:
-    sys.exit(subprocess.run(["jq", "-r", jq], input=os.environ["STUB_PR"], text=True,
-                            check=False).returncode)
-sys.exit("stand-in gh refused: " + " ".join(args))
+jq, paths, rest = ".", [], iter(args[1:])
+for arg in rest:
+    if arg == "--jq":
+        jq = next(rest)
+    elif arg == "-H":
+        next(rest)
+    elif arg != "--paginate":
+        paths.append(arg)
+if args[:1] != ["api"] or len(paths) != 1:
+    sys.exit("stand-in gh refused: " + " ".join(args))
+url = urlsplit(paths[0])
+query, repo = dict(parse_qsl(url.query)), "repos/example/repository/"
+if url.path == repo + "pulls/326" and not query:
+    answer = json.loads(os.environ["STUB_PR"])
+elif url.path == repo + "actions/workflows/ci-gate.yml/runs" and set(query) <= {
+        "event", "status", "head_sha", "per_page"}:
+    runs = [run for run in json.loads(os.environ["STUB_RUNS"])
+            if all(run[key] == query[key] for key in ("event", "status", "head_sha")
+                   if key in query)]
+    answer = {"total_count": len(runs),
+              "workflow_runs": runs[:int(query.get("per_page", 30))]}
+elif (url.path.startswith(repo + "actions/runs/") and url.path.endswith("/artifacts")
+      and set(query) <= {"per_page"}):
+    run = url.path[len(repo + "actions/runs/"):-len("/artifacts")]
+    artifacts = json.loads(os.environ["STUB_ARTIFACTS"]).get(run)
+    if artifacts is None:
+        sys.exit("stand-in gh: no run " + run)
+    answer = {"total_count": len(artifacts), "artifacts": artifacts}
+else:
+    sys.exit("stand-in gh refused: " + " ".join(args))
+sys.exit(subprocess.run(["jq", "-r", jq], input=json.dumps(answer), text=True,
+                        check=False).returncode)
 """
 
 
-def _pr(state: str = "open", repo: str | None = "example/repository", sha: str = "a" * 40,
+def _pr(state: str = "open", repo: str | None = "example/repository", sha: str = _SHA,
         ref: str = _BRANCH) -> dict[str, Any]:
     return {"state": state, "head": {"repo": repo and {"full_name": repo}, "sha": sha, "ref": ref}}
 
 
-def _read_head(tmp_path: Path, number: str, pr: dict[str, Any]
-               ) -> tuple[subprocess.CompletedProcess[str], dict[str, str], list[str]]:
+def _gate_run(run_id: int, created: str, sha: str = _SHA, event: str = "pull_request",
+              status: str = "completed") -> dict[str, Any]:
+    return {"id": run_id, "created_at": created, "head_sha": sha, "event": event,
+            "status": status}
+
+
+def _artifact(name: str = "speed-measurement", expired: bool = False) -> dict[str, Any]:
+    return {"name": name, "expired": expired}
+
+
+def _run_pr_step(tmp_path: Path, name: str, env: dict[str, str], runs: list[dict[str, Any]],
+                 artifacts: dict[str, list[dict[str, Any]]], pr: dict[str, Any] | None = None
+                 ) -> tuple[subprocess.CompletedProcess[str], dict[str, str], list[str]]:
     runner, log = tmp_path / "runner", tmp_path / "gh.log"
     sw._stub(tmp_path / "bin/gh", log, _GH)
     runner.mkdir()
-    done = sw._run_step(_step("pr", _HEAD), tmp_path, runner, {
-        "GH_TOKEN": "t", "DOCS_HUB_REPO": "example/repository", "DOCS_HUB_PR": number,
-        "DOCS_HUB_DEFAULT_BRANCH": "master", "STUB_URL": "repos/example/repository/pulls/326",
-        "STUB_PR": json.dumps(pr), "STUB_LOG": str(log)}, tmp_path / "bin")
+    done = sw._run_step(_step("pr", name), tmp_path, runner, {
+        "GH_TOKEN": "t", "DOCS_HUB_REPO": "example/repository", "STUB_LOG": str(log),
+        "STUB_PR": json.dumps(pr or _pr()), "STUB_RUNS": json.dumps(runs),
+        "STUB_ARTIFACTS": json.dumps(artifacts), **env}, tmp_path / "bin")
     calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
     return done, sw._outputs(runner), calls
+
+
+def _read_head(tmp_path: Path, number: str, pr: dict[str, Any]
+               ) -> tuple[subprocess.CompletedProcess[str], dict[str, str], list[str]]:
+    return _run_pr_step(tmp_path, _HEAD, {"DOCS_HUB_PR": number,
+                                          "DOCS_HUB_DEFAULT_BRANCH": "master"}, [], {}, pr)
 
 
 def test_an_open_same_repository_pull_request_gives_its_head(tmp_path: Path) -> None:
     done, outputs, calls = _read_head(tmp_path, "326", _pr())
     assert done.returncode == 0, done.stdout + done.stderr
-    assert outputs == {"sha": "a" * 40, "branch": _BRANCH}
+    assert outputs == {"sha": _SHA, "branch": _BRANCH}
     assert len(calls) == 1
 
 
@@ -146,11 +194,55 @@ def test_a_pull_request_the_push_cannot_serve_is_refused(
     assert len(calls) == (number == "326")
 
 
-def test_the_pull_request_step_reads_its_inputs_through_env_alone() -> None:
-    step = _step("pr", _HEAD)
-    assert step["env"]["DOCS_HUB_PR"] == "${{ inputs.pr }}"
-    assert "${{" not in step["run"]
-    for job in ("measure", "push"):
+def _find_run(tmp_path: Path, runs: list[dict[str, Any]],
+              artifacts: dict[str, list[dict[str, Any]]]
+              ) -> tuple[subprocess.CompletedProcess[str], dict[str, str], list[str]]:
+    assert _step("pr", _RUN)["env"]["DOCS_HUB_SHA"] == (
+        f"${{{{ steps.{_step('pr', _HEAD)['id']}.outputs.sha }}}}")
+    return _run_pr_step(tmp_path, _RUN, {"DOCS_HUB_SHA": _SHA}, runs, artifacts)
+
+
+def test_the_newest_completed_ci_gate_run_of_the_head_gives_the_measurement(
+        tmp_path: Path) -> None:
+    runs = [_gate_run(11, "2026-12-07T10:00:00Z"), _gate_run(13, "2026-12-07T12:00:00Z"),
+            _gate_run(12, "2026-12-07T11:00:00Z"),
+            _gate_run(14, "2026-12-07T13:00:00Z", status="in_progress"),
+            _gate_run(15, "2026-12-07T14:00:00Z", sha="b" * 40),
+            _gate_run(16, "2026-12-07T15:00:00Z", event="push")]
+    done, outputs, _ = _find_run(tmp_path, runs, {
+        "13": [_artifact("coverage"), _artifact()], "11": [_artifact()], "12": [_artifact()]})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert outputs == {"run_id": "13"}
+
+
+@pytest.mark.parametrize("runs, artifacts, complaint", [
+    ([], {}, "no completed ci gate run"),
+    ([_gate_run(14, "2026-12-07T13:00:00Z", status="in_progress")], {"14": [_artifact()]},
+     "no completed ci gate run"),
+    ([_gate_run(15, "2026-12-07T14:00:00Z", sha="b" * 40)], {"15": [_artifact()]},
+     "no completed ci gate run"),
+    ([_gate_run(16, "2026-12-07T15:00:00Z", event="push")], {"16": [_artifact()]},
+     "no completed ci gate run"),
+    ([_gate_run(13, "2026-12-07T12:00:00Z")], {"13": [_artifact("speed-measurements")]},
+     "carries no unexpired speed-measurement"),
+    ([_gate_run(13, "2026-12-07T12:00:00Z")], {"13": [_artifact(expired=True)]},
+     "carries no unexpired speed-measurement"),
+    # The newest run decides even when an older one still holds an artifact.
+    ([_gate_run(12, "2026-12-07T11:00:00Z"), _gate_run(13, "2026-12-07T12:00:00Z")],
+     {"12": [_artifact()], "13": []}, "run 13"),
+])
+def test_a_head_without_a_measured_ci_gate_run_is_refused(
+        tmp_path: Path, runs: list[dict[str, Any]], artifacts: dict[str, list[dict[str, Any]]],
+        complaint: str) -> None:
+    done, outputs, _ = _find_run(tmp_path, runs, artifacts)
+    assert done.returncode != 0
+    assert complaint in done.stderr, done.stderr
+    assert not outputs
+
+
+def test_the_steps_read_their_inputs_through_env_alone() -> None:
+    assert _step("pr", _HEAD)["env"]["DOCS_HUB_PR"] == "${{ inputs.pr }}"
+    for job in ("pr", "push"):
         for step in _workflow()["jobs"][job]["steps"]:
             assert "${{" not in step.get("run", ""), (job, step.get("name"))
 

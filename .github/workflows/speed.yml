@@ -183,8 +183,9 @@ jobs:
           DOCS_HUB_SPEED_MISMATCH: ${{ steps.mismatch.outputs.mismatch }}
           DOCS_HUB_EVENT_NAME: ${{ github.event_name }}
 
-      # Both paths share $RUNNER_TEMP, the artifact root: ratchet-push reads
-      # measurement.json there; base-measurement.json exists only on a mismatch.
+      # Both paths share $RUNNER_TEMP, the artifact root: ratchet-push and
+      # speed-rebaseline read measurement.json there; base-measurement.json
+      # exists only on a mismatch.
       - name: Upload the measurement
         if: ${{ !cancelled() && steps.measure.conclusion == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

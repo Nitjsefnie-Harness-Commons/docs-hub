@@ -141,11 +141,14 @@ at all. A listing or verdict it cannot get fails its own job red.
 
 `speed rebaseline` is not a gate either: a maintainer dispatches it from
 `master` with the number of a pull request that moves the speed image or
-lock. It measures the workloads in the head's own image the way `speed`
-does (whose install step derives its apt snapshot and versions from that
-image), and pushes a declared `chore(speed)` rebaseline commit to the pull
-request branch with the `master-push` deploy key, running only `master`'s
-`scripts/ci/` under `python3 -I`; CONTRIBUTING.md has what it refuses.
+lock, once that pull request's `ci gate` run has completed. It takes the
+`speed-measurement` artifact that run's `speed` leg uploaded (measured in
+the head's own image, whose install step derives its apt snapshot and
+versions from that image), rebaselines the merge base's budget with
+`master`'s `scripts/ci/speed.py` under `python3 -I`, and pushes a declared
+`chore(speed)` commit changing only the budget to the pull request branch
+with the `master-push` deploy key. It checks out, reads and runs nothing of
+the pull request's tree; CONTRIBUTING.md has what it refuses.
 
 ## Conventions
 

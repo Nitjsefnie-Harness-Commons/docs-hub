@@ -117,7 +117,7 @@ The `type` is one of `build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`,
 breaking change) are optional, and this repository requires no particular
 scopes. Messages an automation writes follow it too: the `ratchet push`
 workflow and test-ratchet's `report` job commit as `chore(ratchet): …`, the
-`speed rebaseline` workflow as `ci(speed): …` and `chore(speed): …`, and Dependabot's `commit-message`
+`speed rebaseline` workflow as `chore(speed): …`, and Dependabot's `commit-message`
 prefixes are `build` for package ecosystems and `ci` for GitHub Actions and
 Docker images, each with the scope included.
 
@@ -216,18 +216,27 @@ included: its counts are compared only with its own base commit's, the
 budget's counts are not consulted, and `tighten` lowers nothing.
 
 To rebaseline a pull request that moves the speed image or the speed lock
-(a Dependabot one included), dispatch the `speed rebaseline` workflow from
-`master` with its number: `gh workflow run speed-rebaseline.yml -f pr=<number>`.
-It measures the pull request's head in that head's own speed image and
-pushes to the pull request branch with the `master-push` deploy key, so
-the push starts CI. It pushes one `github-actions[bot]` commit,
-`chore(speed): rebaseline the speed budget for the new toolchain`, with the
-budget alone and the printed `Budget-Raise:` lines as its body (steps 2
-and 3 below, run on that measurement by `master`'s scripts). It refuses a
-pull request that is not open or whose head is in a fork or is the default
-branch, a head that moved while it measured (dispatch again), and a branch
-whose budget already differs from its merge base with `master` (drop that
-commit first, as below); with nothing to change it pushes nothing.
+(a Dependabot one included), wait for its `ci gate` run to complete (its
+`speed` leg fails on the new toolchain but still uploads its
+`speed-measurement` artifact), then dispatch the `speed rebaseline` workflow
+from `master` with its number: `gh workflow run speed-rebaseline.yml -f pr=<number>`.
+It takes `measurement.json` from that artifact of the newest completed
+`pull_request` run of `ci gate` for the pull request's head commit, runs
+`master`'s own `scripts/ci/speed.py rebaseline` under `python3 -I` on the
+budget at the head's merge base with `master` (steps 2 and 3 below), and
+pushes to the pull request branch with the `master-push` deploy key, so the
+push starts CI. It checks out, reads and runs nothing from the pull
+request's tree: it compares budget blob ids only and builds its commit with
+git plumbing. It pushes one `github-actions[bot]` commit,
+`chore(speed): rebaseline the speed budget for the new toolchain`, that
+changes the budget alone, as a regular file, with the printed
+`Budget-Raise:` lines as its body, and never force-pushes. It refuses a pull
+request that is not open or whose head is in a fork or is the default
+branch, a head with no completed `ci gate` run carrying an unexpired
+`speed-measurement` artifact, a branch that moved after the dispatch read
+its head (dispatch again), and a branch whose budget blob already differs
+from its merge base's (drop that commit first, as below); with nothing to
+change it pushes nothing.
 
 By hand, the fallback, work from a checkout of that pull request's branch:
 
@@ -269,8 +278,9 @@ keeps a merge commit that kept the branch current with `master`; without it
 the rebase flattens the merge and copies `master`'s commits onto the branch,
 which turns `base-freshness` red). Later commits must not touch
 the budget, and R1 must be the window's only budget edit; dropping it
-restores the budget to the branch base's. Then dispatch `speed rebaseline`
-again, or run the procedure above once using the new run's measurement, so the printed from-values match
+restores the budget to the branch base's. Then, once the new head's `ci gate`
+run completes, dispatch `speed rebaseline` again, or run the procedure above
+once using that run's measurement, so the printed from-values match
 the window's base. Updating the already-pushed branch after this rewrite
 requires a force-with-lease push against the fetched pull request head.
 If both rebaseline commits are kept instead, put any missing window net
