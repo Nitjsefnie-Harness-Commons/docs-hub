@@ -218,12 +218,10 @@ budget's counts are not consulted, and `tighten` lowers nothing.
 To rebaseline a pull request that moves the speed image or the speed lock
 (a Dependabot one included), dispatch the `speed rebaseline` workflow from
 `master` with its number: `gh workflow run speed-rebaseline.yml -f pr=<number>`.
-It measures the pull request's head in that head's own speed image, after
-moving `docker/speed/packages.json` to that image's snapshot and versions
-(below), and pushes to the pull request branch with the `master-push`
-deploy key, so the push starts CI. It pushes up to two `github-actions[bot]`
-commits: `ci(speed): …` with the pins file alone when the pins moved, then
-`chore(speed): rebaseline the speed budget for the new toolchain` with the
+It measures the pull request's head in that head's own speed image and
+pushes to the pull request branch with the `master-push` deploy key, so
+the push starts CI. It pushes one `github-actions[bot]` commit,
+`chore(speed): rebaseline the speed budget for the new toolchain`, with the
 budget alone and the printed `Budget-Raise:` lines as its body (steps 2
 and 3 below, run on that measurement by `master`'s scripts). It refuses a
 pull request that is not open or whose head is in a fork or is the default
@@ -285,8 +283,8 @@ dispatch or from the new run's artifact.
 The speed job runs in a container from the image `docker/speed/Dockerfile`
 pins by digest, and installs valgrind and `libc6-dbg` at exact versions from
 a snapshot.debian.org source fixed to that image's build timestamp (the
-timestamp and both versions are in `docker/speed/packages.json`, which the
-install step reads through `scripts/ci/speed_pins.py`); the
+install step derives the timestamp and both versions from the image itself
+through `scripts/ci/speed_pins.py`, so none is committed); the
 counts depend on that image, so a count taken outside it does not compare
 with CI's. To measure in that image, put the `run` lines of the speed job's
 install, virtualenv and measure steps into `steps.sh` in an empty directory
@@ -309,7 +307,7 @@ docker run --rm --network speed --ulimit nofile=65536:65536 \
   -e RUNNER_TEMP=/out -e GITHUB_OUTPUT=/out/output -e GITHUB_WORKSPACE=/src \
   -e DOCS_HUB_SPEED_IMAGE="$image" -e PGHOST=postgres -e PGUSER=postgres \
   -e DOCS_HUB_APT_SOURCES=/etc/apt/sources.list.d/debian.sources \
-  -e PGPASSWORD=postgres -e PYTHONDONTWRITEBYTECODE=1 "$image" bash -e /out/steps.sh
+  -e PGPASSWORD=postgres -e PYTHONDONTWRITEBYTECODE=1 "$image" sh -e /out/steps.sh
 docker rm -f speed-pg && docker network rm speed
 ```
 
@@ -322,23 +320,18 @@ between two same-code, same-toolchain GitHub-hosted runs outside this
 image (at most 0.06%); how closely a run on another
 host agrees with CI is not measured. Valgrind refuses
 to start under Docker's near-unlimited open-file limit, hence `--ulimit`. A
-digest bump of that image is a toolchain change like any other, and it
-needs the snapshot timestamp in `docker/speed/packages.json` moved to the new
-image's own (its `/etc/apt/sources.list.d/debian.sources` names it;
-`scripts/ci/speed_pins.py snapshot FILE` reads it from a copy of that file) and
-the valgrind and `libc6-dbg` pins there moved to that snapshot's versions
-(`speed_pins.py write` records a set and refuses a `libc6-dbg` candidate that
-is not the image's `libc6`). Dependabot's pull
-requests for that image (the `/docker/speed` directory of the docker
-entry in `.github/dependabot.yml`) move none of those. `libc6-dbg` depends
-on the exact `libc6` version, so once the new image's `libc6` differs from
-the pinned one, such a pull request's install step fails until the three
-values in `docker/speed/packages.json` move. The `speed rebaseline` dispatch
-moves them: in the new image it reads the snapshot with `speed_pins.py
-snapshot`, writes that snapshot's sources with `speed_pins.py sources
---snapshot` before an `apt-get update`, and records `apt-cache policy`'s
-valgrind and `libc6-dbg` candidates beside the image's `libc6` with
-`speed_pins.py write`. By hand, a maintainer commit does the same.
+digest bump of that image is a toolchain change like any other, and the
+install step follows it without a pins commit. It reads the snapshot
+timestamp out of the new image's own `/etc/apt/sources.list.d/debian.sources`
+(`scripts/ci/speed_pins.py snapshot`) before anything overwrites that file,
+writes that snapshot's sources (`speed_pins.py sources --snapshot`), and after
+`apt-get update` installs valgrind at the snapshot's candidate and `libc6-dbg`
+at the image's own `libc6` version (`speed_pins.py packages`, from `apt-cache
+policy` and `dpkg-query`). `libc6-dbg` depends on that exact `libc6`, so the
+step fails when the snapshot's `libc6-dbg` candidate is any other version.
+Dependabot's pull requests for that image (the `/docker/speed` directory of
+the docker entry in `.github/dependabot.yml`) therefore need only the
+rebaseline above.
 
 `pip install -r requirements-dev.txt` gets the
 Python toolchain. `package.json` exists only to pin eslint and jsdom (the

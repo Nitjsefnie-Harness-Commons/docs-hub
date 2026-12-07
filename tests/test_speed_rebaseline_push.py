@@ -13,15 +13,13 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
 
 import test_ratchet_push as rp
 import test_release_chain as rc
-import test_speed_pins as sp
 import test_speed_rebaseline as sr
 import test_speed_workflow as sw
 
-_BRANCH, _NEW_PINS = sr._BRANCH, sr._NEW_PINS
+_BRANCH = sr._BRANCH
 _TOOLCHAIN = {"image": "python:3.15.1-slim-trixie@sha256:" + "1" * 64, "lock_sha256": "ab" * 32,
               "python": "3.15.1", "valgrind": "valgrind-3.24.0"}
 _COUNTS = {"service.publish": 1_000_000, "service.list": 2_000_000,
@@ -60,8 +58,7 @@ def _seed(tmp_path: Path, *branch_commits: dict[str, str]) -> tuple[Path, str, s
     subprocess.run(["git", "init", "-q", "-b", "master", str(seed)], check=True)
     shadow = 'raise SystemExit("the fetched tree ran")\n'
     _commit(seed, "seed", {".github/speed-budget.json": _budget(_TOOLCHAIN, _COUNTS),
-                           "docker/speed/packages.json": sp.FILE, "json.py": shadow,
-                           "scripts/ci/speed.py": shadow, "scripts/ci/speed_pins.py": shadow,
+                           "json.py": shadow, "scripts/ci/speed.py": shadow,
                            "docker/speed/Dockerfile": f"FROM {_TOOLCHAIN['image']}\n"})
     rp._git(seed, "checkout", "-q", "-b", _BRANCH)
     for files in ({"docker/speed/Dockerfile": f"FROM {_BUMPED['image']}\n"}, *branch_commits):
@@ -70,11 +67,10 @@ def _seed(tmp_path: Path, *branch_commits: dict[str, str]) -> tuple[Path, str, s
     return origin, rp._git(origin, "rev-parse", "master"), rp._git(origin, "rev-parse", _BRANCH)
 
 
-def _artifact(tmp_path: Path, pins: str = _NEW_PINS, toolchain: dict[str, str] | None = None,
+def _artifact(tmp_path: Path, toolchain: dict[str, str] | None = None,
               counts: dict[str, int] | None = None) -> None:
     data = tmp_path / "data"
     data.mkdir()
-    (data / "packages.json").write_text(pins, encoding="utf-8")
     (data / "measurement.json").write_text(json.dumps({
         "schema_version": 1, "base_sha": "c" * 40, "toolchain": toolchain or _BUMPED,
         "counts": counts or _RAISED, "wall_seconds": {}}), encoding="utf-8")
@@ -119,24 +115,21 @@ def _landed(origin: Path, master: str) -> list[tuple[str, list[str]]]:
         for sha in shas]
 
 
-_PINS_COMMIT = ("ci(speed): move the apt snapshot and pins to the new speed image's",
-                ["docker/speed/packages.json"])
 _BUDGET_COMMIT = ("chore(speed): rebaseline the speed budget for the new toolchain",
                   [".github/speed-budget.json"])
 _BUMP = ("bump the speed image", ["docker/speed/Dockerfile"])
 
 
-def test_a_toolchain_bump_lands_a_pins_commit_then_a_declared_rebaseline(
+def test_a_toolchain_bump_lands_one_declared_rebaseline(
         tmp_path: Path) -> None:
     origin, master, head = _seed(tmp_path)
     _artifact(tmp_path)
     done = _push(tmp_path, head)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert _landed(origin, master) == [_BUMP, _PINS_COMMIT, _BUDGET_COMMIT]
+    assert _landed(origin, master) == [_BUMP, _BUDGET_COMMIT]
     assert rp._git(origin, "log", "-1", "--format=%b", _BRANCH).splitlines() == _DECLARATIONS
-    assert rp._git(origin, "log", "-2", "--format=%an <%ae>", _BRANCH).splitlines() == [
-        "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"] * 2
-    assert rp._git(origin, "show", f"{_BRANCH}:docker/speed/packages.json") + "\n" == _NEW_PINS
+    assert rp._git(origin, "log", "-1", "--format=%an <%ae>", _BRANCH) == (
+        "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>")
     assert rp._git(origin, "show", f"{_BRANCH}:.github/speed-budget.json") + "\n" == _budget(
         _BUMPED, _RAISED)
     # The window's own gate accepts the commit as a pull request would carry it.
@@ -150,26 +143,9 @@ def test_a_toolchain_bump_lands_a_pins_commit_then_a_declared_rebaseline(
     assert f"not relaxed against merge base {master}" in judged.stdout
 
 
-def test_unchanged_pins_land_the_rebaseline_alone(tmp_path: Path) -> None:
-    origin, master, head = _seed(tmp_path)
-    _artifact(tmp_path, pins=sp.FILE)
-    done = _push(tmp_path, head)
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert _landed(origin, master) == [_BUMP, _BUDGET_COMMIT]
-
-
-def test_moved_pins_under_an_unchanged_budget_land_the_pins_commit_alone(
-        tmp_path: Path) -> None:
-    origin, master, head = _seed(tmp_path)
-    _artifact(tmp_path, toolchain=_TOOLCHAIN, counts=_COUNTS)
-    done = _push(tmp_path, head)
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert _landed(origin, master) == [_BUMP, _PINS_COMMIT]
-
-
 def test_nothing_to_change_pushes_nothing_and_says_so(tmp_path: Path) -> None:
     origin, _, head = _seed(tmp_path)
-    _artifact(tmp_path, pins=sp.FILE, toolchain=_TOOLCHAIN, counts=_COUNTS)
+    _artifact(tmp_path, toolchain=_TOOLCHAIN, counts=_COUNTS)
     done = _push(tmp_path, head)
     assert done.returncode == 0, done.stdout + done.stderr
     assert rp._git(origin, "rev-parse", _BRANCH) == head
@@ -205,15 +181,11 @@ def test_a_branch_that_already_rebaselined_is_refused(tmp_path: Path) -> None:
     _refused(tmp_path, origin, head, head, "Keep exactly one rebaseline commit")
 
 
-@pytest.mark.parametrize("pins, measurement", [
-    ('{"snapshot": "latest", "valgrind": "1", "libc6-dbg": "2"}\n', True), (_NEW_PINS, False)])
-def test_an_artifact_without_its_payload_is_refused(
-        tmp_path: Path, pins: str, measurement: bool) -> None:
+def test_an_artifact_without_its_measurement_is_refused(tmp_path: Path) -> None:
     origin, _, head = _seed(tmp_path)
-    _artifact(tmp_path, pins=pins)
-    if not measurement:
-        (tmp_path / "data/measurement.json").unlink()
-    _refused(tmp_path, origin, head, head, "speed-pins: " if measurement else "measurement")
+    _artifact(tmp_path)
+    (tmp_path / "data/measurement.json").unlink()
+    _refused(tmp_path, origin, head, head, "measurement")
 
 
 def test_a_rejected_push_fails_the_step(tmp_path: Path) -> None:
