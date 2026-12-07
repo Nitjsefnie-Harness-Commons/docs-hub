@@ -91,9 +91,9 @@ def test_the_download_takes_the_run_the_pr_job_found_into_the_data_directory() -
 def test_both_consumers_read_the_artifact_and_file_the_speed_leg_writes() -> None:
     # speed.yml's measure and upload steps are the producer; ratchet-push.yml and this
     # workflow consume them by the artifact's name and the file's name.
-    uploaded, measure = sw._step(sw._UPLOAD)["with"], sw._step(sw._MEASURE)
+    upload, measure = sw._step(sw._UPLOAD)["with"], sw._step(sw._MEASURE)
     (written,) = re.findall(r'--out "\$RUNNER_TEMP/([^"/]+)"', measure["run"])
-    assert f"${{{{ steps.{measure['id']}.outputs.temp }}}}/{written}" in uploaded["path"].splitlines()
+    assert f"${{{{ steps.{measure['id']}.outputs.temp }}}}/{written}" in upload["path"].splitlines()
     ratchet = rp._push_job()["steps"]
     consumers = [(_step("pr", _RUN)["run"], _download(_workflow()["jobs"]["push"]["steps"]),
                   _step("push", _PUSH)["run"], "$DOCS_HUB_DATA"),
@@ -101,8 +101,8 @@ def test_both_consumers_read_the_artifact_and_file_the_speed_leg_writes() -> Non
                   rp._step("Push the tighten commit to master")["run"],
                   _download(ratchet)["path"].replace("${{ runner.temp }}", "$RUNNER_TEMP"))]
     for listing, download, push, directory in consumers:
-        assert re.findall(r"grep -qx '([^']*)'", listing) == [uploaded["name"]]
-        assert download["name"] == uploaded["name"]
+        assert re.findall(r"grep -qx '([^']*)'", listing) == [upload["name"]]
+        assert download["name"] == upload["name"]
         assert set(re.findall(re.escape(directory) + r'/([^"]+)"', push)) == {written}
 
 
