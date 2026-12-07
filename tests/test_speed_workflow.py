@@ -60,17 +60,26 @@ def _calls(log: Path) -> list[list[str]]:
     return [line.split("\0")[:-1] for line in log.read_text(encoding="utf-8").splitlines()]
 
 
-def _shell(step: dict[str, Any], script: Path, container: bool = True) -> list[str]:
+def _container(step: dict[str, Any]) -> bool:
+    """Whether the job holding this step runs in a container, read from the workflows."""
+    jobs = [job for name in ("speed.yml", "speed-rebaseline.yml") for job in yaml.safe_load(
+        (f._REPO / ".github/workflows" / name).read_text(encoding="utf-8"))["jobs"].values()
+        if step in job["steps"]]
+    assert jobs, "the step is in no job of the speed workflows"
+    assert len({"container" in job for job in jobs}) == 1, "the step's jobs differ in container"
+    return "container" in jobs[0]
+
+
+def _shell(step: dict[str, Any], script: Path) -> list[str]:
     """The argv GitHub runs a step with: a step naming no shell gets `sh -e {0}` in a
     container job, where the image's dash accepts no bash syntax, else `bash -e {0}`."""
-    template = step.get("shell", "sh -e {0}" if container else "bash -e {0}")
+    template = step.get("shell", "sh -e {0}" if _container(step) else "bash -e {0}")
     assert "{0}" in template, f"a shell keyword this suite does not model: {template}"
     return shlex.split(template.replace("{0}", str(script)))
 
 
 def _run_step(step: str | dict[str, Any], cwd: Path, runner: Path, env: dict[str, str],
-              path: Path | None = None, container: bool = True,
-              ) -> subprocess.CompletedProcess[str]:
+              path: Path | None = None) -> subprocess.CompletedProcess[str]:
     """Run a speed.yml step named `step`, or the step `step` is, under its own shell."""
     step = _step(step) if isinstance(step, str) else step
     script = runner / "step.sh"
@@ -81,7 +90,7 @@ def _run_step(step: str | dict[str, Any], cwd: Path, runner: Path, env: dict[str
     if path is not None:
         inherited["PATH"] = f"{path}{os.pathsep}{os.environ['PATH']}"
     return subprocess.run(
-        _shell(step, script, container), cwd=cwd, check=False, capture_output=True, text=True,
+        _shell(step, script), cwd=cwd, check=False, capture_output=True, text=True,
         timeout=60,
         env={**inherited, "RUNNER_TEMP": str(runner),
              "GITHUB_OUTPUT": str(runner / "output.txt"),
@@ -270,7 +279,9 @@ def test_the_check_step_reads_the_event_name_through_its_env_alone() -> None:
 _INSTALL = "Install git, the Postgres client and valgrind"
 _ORIGINAL = "ORIGINAL\n"
 # python3 for the install step: bounded_apt.py is recorded (with the sources file as it
-# stood at the call), speed_pins.py runs for real unless $STUB_FAIL names its subcommand.
+# stood at the call), speed_pins.py runs for real unless $STUB_FAIL names its subcommand,
+# which prints a plausible answer and then fails, so a step that ignored the status goes on.
+# Each speed_pins.py subcommand is logged, so a command after a failure shows.
 _PYTHON3 = """#!/usr/bin/env bash
 if [ "$1" = scripts/ci/bounded_apt.py ]; then
   shift
@@ -279,7 +290,12 @@ if [ "$1" = scripts/ci/bounded_apt.py ]; then
   cp "$DOCS_HUB_APT_SOURCES" "$STUB_SEEN-$7"
   exit 0
 fi
+[ "$1" != scripts/ci/speed_pins.py ] || echo "$2" >> "$STUB_SEEN-pins"
 if [ "$1 $2" = "scripts/ci/speed_pins.py ${STUB_FAIL:-}" ]; then
+  case "$2" in
+    snapshot) echo 20261123T000000Z ;;
+    packages) echo "valgrind=1:3.24.0-3 libc6-dbg=2.41-12+deb13u5" ;;
+  esac
   echo "stub: speed_pins $2 failed" >&2
   exit 1
 fi
@@ -309,6 +325,11 @@ def _install(tmp_path: Path, image: str | None = None, fail: str = "",
         **target, **sp.stub_env(**apt), "HOME": str(tmp_path), "GITHUB_WORKSPACE": str(repo),
         "STUB_SEEN": str(tmp_path / "seen"), "STUB_FAIL": fail}, tmp_path / "bin")
     return done, _calls(log)
+
+
+def _pins_run(tmp_path: Path) -> list[str]:
+    """The speed_pins.py subcommands the step ran, in order."""
+    return (tmp_path / "seen-pins").read_text(encoding="utf-8").split()
 
 
 def _apt_calls(tmp_path: Path, install: str | None) -> list[list[str]]:
@@ -360,7 +381,7 @@ def test_the_shell_the_steps_run_under_refuses_the_syntax_that_failed_the_live_j
     # Without this the install tests would pass on a host whose sh is bash.
     script = tmp_path / "bashism.sh"
     script.write_text('pins="a b"\nmapfile -t counted <<< "$pins"\n', encoding="utf-8")
-    assert subprocess.run(_shell({}, script), check=False, capture_output=True,
+    assert subprocess.run(_shell(_step(_INSTALL), script), check=False, capture_output=True,
                           timeout=60).returncode != 0
 
 
@@ -371,6 +392,8 @@ def test_a_failing_helper_fails_the_install_step_before_the_target_or_apt(
     assert done.returncode != 0, done.stdout + done.stderr
     assert f"stub: speed_pins {fail} failed" in done.stderr, done.stderr
     assert calls == []
+    # No later helper command ran: the step stopped at the failing one.
+    assert _pins_run(tmp_path) == ["snapshot", "sources"][:["snapshot", "sources"].index(fail) + 1]
     assert (tmp_path / "debian.sources").read_text(encoding="utf-8") == sp._image_sources()
 
 
@@ -394,6 +417,7 @@ def test_unresolved_packages_fail_the_install_step_after_update_and_before_insta
     assert done.returncode != 0, done.stdout + done.stderr
     assert complaint in done.stderr, done.stderr
     assert calls == _apt_calls(tmp_path, None)
+    assert _pins_run(tmp_path) == ["snapshot", "sources", "packages"]
 
 
 @pytest.mark.parametrize("sources", [None, ""])

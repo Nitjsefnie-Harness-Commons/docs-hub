@@ -37,7 +37,7 @@ Check-Valid-Until: no
 
 
 class PinsError(ValueError):
-    """The file the message names is unreadable or holds a value the job cannot use."""
+    """The file, tool or package the message names gave a value the job cannot use."""
 
 
 def _read(path: Path) -> str:
