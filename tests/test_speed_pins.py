@@ -2,6 +2,7 @@
 # pylint: disable=protected-access  # Shares the speed gate suite's loader and repo root.
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
@@ -130,7 +131,10 @@ def test_an_unreadable_image_sources_file_is_refused(run: Run, tmp_path: Path) -
 # Stand-ins for the two tools `packages` runs. Each refuses any argv it was not written
 # for, and apt-cache refuses a locale other than C, whose output the helper could not read.
 _DPKG_QUERY = r"""#!/bin/sh
-[ "$*" = '-W -f=${Version} libc6' ] || { echo "stub dpkg-query: unmodelled: $*" >&2; exit 99; }
+case "$*" in
+  '-W -f=${Version} libc6'|'-W -f ${Version} libc6'|'-W --showformat=${Version} libc6') ;;
+  *) echo "stub dpkg-query: unmodelled: $*" >&2; exit 99 ;;
+esac
 printf '%s' "$STUB_LIBC6"
 exit "${STUB_DPKG_EXIT:-0}"
 """
@@ -166,6 +170,9 @@ def stub_env(libc6: str = TODAY["libc6"], valgrind: str | None = TODAY["valgrind
 
 @pytest.fixture(name="apt")
 def _apt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
+    if sys.platform == "win32":
+        pytest.skip("the stand-ins are POSIX sh executables; `packages` runs only in the "
+                    "Debian speed image")
     apt_stubs(tmp_path / "stub-bin")
     monkeypatch.setenv("PATH", str(tmp_path / "stub-bin"))
     monkeypatch.setenv("LC_ALL", "de_DE.UTF-8")

@@ -113,7 +113,7 @@ def _read_head(tmp_path: Path, number: str, pr: dict[str, Any]
     done = sw._run_step(_step("pr", _HEAD), tmp_path, runner, {
         "GH_TOKEN": "t", "DOCS_HUB_REPO": "example/repository", "DOCS_HUB_PR": number,
         "DOCS_HUB_DEFAULT_BRANCH": "master", "STUB_URL": "repos/example/repository/pulls/326",
-        "STUB_PR": json.dumps(pr), "STUB_LOG": str(log)}, tmp_path / "bin", container=False)
+        "STUB_PR": json.dumps(pr), "STUB_LOG": str(log)}, tmp_path / "bin")
     calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
     return done, sw._outputs(runner), calls
 
@@ -166,7 +166,7 @@ def test_the_artifact_lands_only_in_a_directory_the_job_creates(
         data.mkdir()
     elif existing:
         data.symlink_to(tmp_path / ("elsewhere" if existing == "symlink" else "nowhere"))
-    done = sw._run_step(_step("push", _DATA), tmp_path, runner, {}, container=False)
+    done = sw._run_step(_step("push", _DATA), tmp_path, runner, {})
     if existing is None:
         assert done.returncode == 0, done.stdout + done.stderr
         assert data.is_dir() and not data.is_symlink()
