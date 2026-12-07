@@ -1,7 +1,6 @@
 name: speed
 
-# This commit's workloads are counted under valgrind cachegrind and checked
-# against the committed budget: scripts/ci/speed.py says why.
+# Counted under valgrind cachegrind against the committed budget: scripts/ci/speed.py says why.
 
 on:
   workflow_call:
@@ -76,26 +75,16 @@ jobs:
       - name: Install git, the Postgres client and valgrind
         id: apt
         timeout-minutes: 10
+        env:
+          DOCS_HUB_APT_SOURCES: /etc/apt/sources.list.d/debian.sources
         run: |
           EVIDENCE="$RUNNER_TEMP/apt-evidence"
           echo "evidence=$EVIDENCE" >> "$GITHUB_OUTPUT"
-          cat > /etc/apt/sources.list.d/debian.sources <<'EOF'
-          Types: deb
-          URIs: https://snapshot.debian.org/archive/debian/20261123T000000Z
-          Suites: trixie trixie-updates
-          Components: main
-          Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
-          Check-Valid-Until: no
-
-          Types: deb
-          URIs: https://snapshot.debian.org/archive/debian-security/20261123T000000Z
-          Suites: trixie-security
-          Components: main
-          Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
-          Check-Valid-Until: no
-          EOF
+          python3 scripts/ci/speed_pins.py sources --pins docker/speed/packages.json > "$DOCS_HUB_APT_SOURCES"
+          pins="$(python3 scripts/ci/speed_pins.py packages --pins docker/speed/packages.json)"
+          mapfile -t counted <<< "$pins"
           python3 scripts/ci/bounded_apt.py --budget 120 --evidence "$EVIDENCE/update" -- apt-get update --error-on=any -o Acquire::Retries=0 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
-          python3 scripts/ci/bounded_apt.py --budget 420 --evidence "$EVIDENCE/install" -- apt-get install -o Acquire::Retries=0 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -y --no-install-recommends git postgresql-client valgrind=1:3.24.0-3 libc6-dbg=2.41-12+deb13u5
+          python3 scripts/ci/bounded_apt.py --budget 420 --evidence "$EVIDENCE/install" -- apt-get install -o Acquire::Retries=0 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -y --no-install-recommends git postgresql-client "${counted[@]}"
           # The runner owns the workspace; git runs as root.
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
 

@@ -268,7 +268,9 @@ run's artifact.
 
 The speed job runs in a container from the image `docker/speed/Dockerfile`
 pins by digest, and installs valgrind and `libc6-dbg` at exact versions from
-a snapshot.debian.org source fixed to that image's build timestamp; the
+a snapshot.debian.org source fixed to that image's build timestamp (the
+timestamp and both versions are in `docker/speed/packages.json`, which the
+install step reads through `scripts/ci/speed_pins.py`); the
 counts depend on that image, so a count taken outside it does not compare
 with CI's. To measure in that image, put the `run` lines of the speed job's
 install, virtualenv and measure steps into `steps.sh` in an empty directory
@@ -290,6 +292,7 @@ docker run --rm --network speed --ulimit nofile=65536:65536 \
   -v "$PWD:/src:ro" -v "$PWD/out:/out" -w /src \
   -e RUNNER_TEMP=/out -e GITHUB_OUTPUT=/out/output -e GITHUB_WORKSPACE=/src \
   -e DOCS_HUB_SPEED_IMAGE="$image" -e PGHOST=postgres -e PGUSER=postgres \
+  -e DOCS_HUB_APT_SOURCES=/etc/apt/sources.list.d/debian.sources \
   -e PGPASSWORD=postgres -e PYTHONDONTWRITEBYTECODE=1 "$image" bash -e /out/steps.sh
 docker rm -f speed-pg && docker network rm speed
 ```
@@ -304,14 +307,17 @@ image (at most 0.06%); how closely a run on another
 host agrees with CI is not measured. Valgrind refuses
 to start under Docker's near-unlimited open-file limit, hence `--ulimit`. A
 digest bump of that image is a toolchain change like any other, and it
-needs the snapshot timestamp moved to the new image's own (its
-`/etc/apt/sources.list.d/debian.sources` names it) and the valgrind and
-`libc6-dbg` pins moved to that snapshot's versions. Dependabot's pull
+needs the snapshot timestamp in `docker/speed/packages.json` moved to the new
+image's own (its `/etc/apt/sources.list.d/debian.sources` names it;
+`scripts/ci/speed_pins.py snapshot FILE` reads it from a copy of that file) and
+the valgrind and `libc6-dbg` pins there moved to that snapshot's versions
+(`speed_pins.py write` records a set and refuses a `libc6-dbg` candidate that
+is not the image's `libc6`). Dependabot's pull
 requests for that image (the `/docker/speed` directory of the docker
 entry in `.github/dependabot.yml`) move none of those. `libc6-dbg` depends
 on the exact `libc6` version, so once the new image's `libc6` differs from
 the pinned one, such a pull request's install step fails until a
-maintainer commit moves the snapshot timestamp and both pins.
+maintainer commit moves the three values in `docker/speed/packages.json`.
 
 `pip install -r requirements-dev.txt` gets the
 Python toolchain. `package.json` exists only to pin eslint and jsdom (the
