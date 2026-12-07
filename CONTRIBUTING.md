@@ -221,7 +221,8 @@ To rebaseline a pull request that moves the speed image or the speed lock
 `speed-measurement` artifact), then dispatch the `speed rebaseline` workflow
 from `master` with its number: `gh workflow run speed-rebaseline.yml -f pr=<number>`.
 It takes `measurement.json` from that artifact of the newest completed
-`pull_request` run of `ci gate` for the pull request's head commit, runs
+`pull_request` run of `ci gate` for the pull request's head commit, head
+repository and head branch, runs
 `master`'s own `scripts/ci/speed.py rebaseline` under `python3 -I` on the
 budget at the head's merge base with `master` (steps 2 and 3 below), and
 pushes to the pull request branch with the `master-push` deploy key, so the
@@ -232,11 +233,15 @@ git plumbing. It pushes one `github-actions[bot]` commit,
 changes the budget alone, as a regular file, with the printed
 `Budget-Raise:` lines as its body, and never force-pushes. It refuses a pull
 request that is not open or whose head is in a fork or is the default
-branch, a head with no completed `ci gate` run carrying an unexpired
-`speed-measurement` artifact, a branch that moved after the dispatch read
-its head (dispatch again), and a branch whose budget blob already differs
-from its merge base's (drop that commit first, as below); with nothing to
-change it pushes nothing.
+branch; a head with no completed `ci gate` run from this repository and
+that branch, or whose newest such run carries no unexpired
+`speed-measurement` artifact; a branch that moved after the dispatch read
+its head (dispatch again); a merge base with `master` that has no
+`.github/speed-budget.json`; a branch whose budget blob already differs
+from its merge base's (drop that commit first, as below); and a
+measurement whose toolchain is the merge base budget's (`speed.py
+mismatch` prints `false`): count drift on an unchanged toolchain is the
+budget check's to judge, not a rebaseline.
 
 By hand, the fallback, work from a checkout of that pull request's branch:
 

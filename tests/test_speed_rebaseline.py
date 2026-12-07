@@ -8,6 +8,7 @@ a local bare remote.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -64,20 +65,26 @@ def test_the_push_job_is_top_level_in_the_master_push_environment() -> None:
         "run_id": f"${{{{ steps.{_step('pr', _RUN)['id']}.outputs.run_id }}}}"}
 
 
-def test_the_only_checkout_is_the_dispatch_ref_and_nothing_runs_from_the_pull_request() -> None:
-    # Reads with: for the keys that would aim a checkout at the pull request, not for a pin.
+def test_the_push_job_runs_scripts_from_its_one_checkout() -> None:
+    # tests/test_release_chain.py holds that a literal-environment job's checkout names no ref.
     steps = [(job, step) for job, body in _workflow()["jobs"].items() for step in body["steps"]]
     checkouts = [(job, step) for job, step in steps if _action(step) == "actions/checkout"]
     assert len(checkouts) == 1 and checkouts[0][0] == "push"
-    with_ = checkouts[0][1]["with"]
-    assert not {"ref", "repository"} & set(with_)
     assert _step("push", _PUSH)["env"]["DOCS_HUB_TRUSTED"] == (
-        "${{ github.workspace }}/" + with_["path"])
+        "${{ github.workspace }}/" + checkouts[0][1]["with"]["path"])
     assert [_action(step) for job, step in steps if "uses" in step] == [
         "actions/checkout", "actions/download-artifact"]
-    download = next(step for _, step in steps if _action(step) == "actions/download-artifact")
-    assert (download["with"]["name"], download["with"]["path"], download["with"]["run-id"]) == (
-        "speed-measurement", f"${{{{ steps.{_step('push', _DATA)['id']}.outputs.dir }}}}",
+
+
+def test_the_download_takes_what_the_speed_leg_uploads_and_the_pr_job_found() -> None:
+    download = next(step for step in _workflow()["jobs"]["push"]["steps"]
+                    if _action(step) == "actions/download-artifact")["with"]
+    uploaded = sw._step(sw._UPLOAD)["with"]["name"]
+    sought = re.findall(r"grep -qx '([^']*)'", _step("pr", _RUN)["run"])
+    assert sought == [uploaded] and download["name"] == uploaded
+    # The pr job's run_id output is pinned to this step's own in the job test above.
+    assert (download["path"], download["run-id"]) == (
+        f"${{{{ steps.{_step('push', _DATA)['id']}.outputs.dir }}}}",
         "${{ needs.pr.outputs.run_id }}")
 
 
@@ -137,9 +144,10 @@ def _pr(state: str = "open", repo: str | None = "example/repository", sha: str =
 
 
 def _gate_run(run_id: int, created: str, sha: str = _SHA, event: str = "pull_request",
-              status: str = "completed") -> dict[str, Any]:
+              status: str = "completed", repo: str = "example/repository",
+              branch: str = _BRANCH) -> dict[str, Any]:
     return {"id": run_id, "created_at": created, "head_sha": sha, "event": event,
-            "status": status}
+            "status": status, "head_repository": {"full_name": repo}, "head_branch": branch}
 
 
 def _artifact(name: str = "speed-measurement", expired: bool = False) -> dict[str, Any]:
@@ -197,9 +205,12 @@ def test_a_pull_request_the_push_cannot_serve_is_refused(
 def _find_run(tmp_path: Path, runs: list[dict[str, Any]],
               artifacts: dict[str, list[dict[str, Any]]]
               ) -> tuple[subprocess.CompletedProcess[str], dict[str, str], list[str]]:
-    assert _step("pr", _RUN)["env"]["DOCS_HUB_SHA"] == (
-        f"${{{{ steps.{_step('pr', _HEAD)['id']}.outputs.sha }}}}")
-    return _run_pr_step(tmp_path, _RUN, {"DOCS_HUB_SHA": _SHA}, runs, artifacts)
+    head = _step("pr", _HEAD)["id"]
+    assert {key: _step("pr", _RUN)["env"][key] for key in ("DOCS_HUB_SHA", "DOCS_HUB_BRANCH")} == {
+        "DOCS_HUB_SHA": f"${{{{ steps.{head}.outputs.sha }}}}",
+        "DOCS_HUB_BRANCH": f"${{{{ steps.{head}.outputs.branch }}}}"}
+    return _run_pr_step(tmp_path, _RUN, {"DOCS_HUB_SHA": _SHA, "DOCS_HUB_BRANCH": _BRANCH},
+                        runs, artifacts)
 
 
 def test_the_newest_completed_ci_gate_run_of_the_head_gives_the_measurement(
@@ -208,7 +219,9 @@ def test_the_newest_completed_ci_gate_run_of_the_head_gives_the_measurement(
             _gate_run(12, "2026-12-07T11:00:00Z"),
             _gate_run(14, "2026-12-07T13:00:00Z", status="in_progress"),
             _gate_run(15, "2026-12-07T14:00:00Z", sha="b" * 40),
-            _gate_run(16, "2026-12-07T15:00:00Z", event="push")]
+            _gate_run(16, "2026-12-07T15:00:00Z", event="push"),
+            _gate_run(17, "2026-12-07T16:00:00Z", repo="someone/fork"),
+            _gate_run(18, "2026-12-07T17:00:00Z", branch="another")]
     done, outputs, _ = _find_run(tmp_path, runs, {
         "13": [_artifact("coverage"), _artifact()], "11": [_artifact()], "12": [_artifact()]})
     assert done.returncode == 0, done.stdout + done.stderr
@@ -222,6 +235,11 @@ def test_the_newest_completed_ci_gate_run_of_the_head_gives_the_measurement(
     ([_gate_run(15, "2026-12-07T14:00:00Z", sha="b" * 40)], {"15": [_artifact()]},
      "no completed ci gate run"),
     ([_gate_run(16, "2026-12-07T15:00:00Z", event="push")], {"16": [_artifact()]},
+     "no completed ci gate run"),
+    # The same commit under another pull request's head is another merge, measured apart.
+    ([_gate_run(17, "2026-12-07T16:00:00Z", repo="someone/fork")], {"17": [_artifact()]},
+     "no completed ci gate run"),
+    ([_gate_run(18, "2026-12-07T17:00:00Z", branch="another")], {"18": [_artifact()]},
      "no completed ci gate run"),
     ([_gate_run(13, "2026-12-07T12:00:00Z")], {"13": [_artifact("speed-measurements")]},
      "carries no unexpired speed-measurement"),
