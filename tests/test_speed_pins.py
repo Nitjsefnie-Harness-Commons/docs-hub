@@ -16,7 +16,7 @@ pytestmark = pytest.mark.portable
 _PINS = f._REPO / "docker/speed/packages.json"
 _SNAPSHOT = "20261123T000000Z"
 FILE = ('{\n  "snapshot": "20261123T000000Z",\n  "valgrind": "1:3.24.0-3",\n'
-         '  "libc6-dbg": "2.41-12+deb13u5"\n}\n')
+        '  "libc6-dbg": "2.41-12+deb13u5"\n}\n')
 # What the speed job's install step wrote from a heredoc before the pins moved out.
 SOURCES = """Types: deb
 URIs: https://snapshot.debian.org/archive/debian/{ts}
