@@ -1,0 +1,290 @@
+name: speed rebaseline
+
+# Moves a speed-image or speed-lock bump pull request's apt pins to its image's
+# own and pushes the rebaseline its new toolchain needs; CONTRIBUTING.md says when.
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: The number of the pull request to rebaseline
+        type: number
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: speed-rebaseline-${{ inputs.pr }}
+  cancel-in-progress: false
+
+jobs:
+  pr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      sha: ${{ steps.head.outputs.sha }}
+      branch: ${{ steps.head.outputs.branch }}
+      image17: ${{ steps.pins.outputs.image17 }}
+      speed: ${{ steps.pins.outputs.speed }}
+    steps:
+      - name: Read the pull request's head
+        id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DOCS_HUB_REPO: ${{ github.repository }}
+          DOCS_HUB_PR: ${{ inputs.pr }}
+          DOCS_HUB_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          case "$DOCS_HUB_PR" in
+            ''|0*|*[!0123456789]*) echo "pr '$DOCS_HUB_PR' is not a pull request number" >&2; exit 1 ;;
+          esac
+          answer="$(gh api "repos/$DOCS_HUB_REPO/pulls/$DOCS_HUB_PR" --jq '.state, .head.repo.full_name, .head.sha, .head.ref')"
+          mapfile -t fields <<< "$answer"
+          if [ "${#fields[@]}" -ne 4 ]; then
+            echo "pull request #$DOCS_HUB_PR read as ${#fields[@]} lines, not the 4 fields asked for" >&2
+            exit 1
+          fi
+          state="${fields[0]}" repo="${fields[1]}" sha="${fields[2]}" branch="${fields[3]}"
+          refuse() { echo "pull request #$DOCS_HUB_PR: $*" >&2; exit 1; }
+          [ "$state" = open ] || refuse "it is $state, not open"
+          # The deploy key pushes to this repository's branches alone.
+          [ "$repo" = "$DOCS_HUB_REPO" ] || refuse "its head is in $repo, not $DOCS_HUB_REPO"
+          case "$sha" in *[!0123456789abcdef]*) refuse "head sha '$sha' is not lowercase hex" ;; esac
+          [ "${#sha}" -eq 40 ] || refuse "head sha '$sha' is not a full commit id"
+          git check-ref-format --branch "$branch" > /dev/null || refuse "head '$branch' is no branch name"
+          [ "$branch" != "$DOCS_HUB_DEFAULT_BRANCH" ] || refuse "its head is $branch, the default branch"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.head.outputs.sha }}
+          persist-credentials: false
+      - id: pins
+        name: Read the Postgres and speed image pins
+        run: |
+          image17="$(sed -n 's/\r$//; s/^FROM //p' docker/postgres/17/Dockerfile)"
+          case "$image17" in postgres:17.*@sha256:*) ;;
+            *) echo "docker/postgres/17/Dockerfile does not pin a postgres 17 image: $image17" >&2; exit 1 ;;
+          esac
+          speed="$(sed -n 's/\r$//; s/^FROM //p' docker/speed/Dockerfile)"
+          case "$speed" in python:3.*@sha256:*) ;;
+            *) echo "docker/speed/Dockerfile does not pin a python 3 image: $speed" >&2; exit 1 ;;
+          esac
+          echo "image17=$image17" >> "$GITHUB_OUTPUT"
+          echo "speed=$speed" >> "$GITHUB_OUTPUT"
+
+  measure:
+    needs: pr
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    container:
+      image: ${{ needs.pr.outputs.speed }} # zizmor: ignore[unpinned-images] - resolved at runtime from the digest-pinned Dockerfile the pr job reads
+      options: --ulimit nofile=65536:65536
+
+    services:
+      postgres:
+        image: ${{ needs.pr.outputs.image17 }} # zizmor: ignore[unpinned-images] - resolved at runtime from the digest-pinned Dockerfile the pr job reads
+        env:
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PYTHONDONTWRITEBYTECODE: "1"
+      DOCS_HUB_SPEED_IMAGE: ${{ needs.pr.outputs.speed }}
+
+    # speed.yml's speed job, after a step that pins the image's own snapshot
+    # and versions into the tree its install step reads.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.pr.outputs.sha }}
+          persist-credentials: false
+
+      - name: Resolve the image's snapshot and pins
+        id: resolve
+        timeout-minutes: 5
+        env:
+          DOCS_HUB_APT_SOURCES: /etc/apt/sources.list.d/debian.sources
+        run: |
+          : "${DOCS_HUB_APT_SOURCES:?set DOCS_HUB_APT_SOURCES to the deb822 file to read and write}"
+          set -o pipefail
+          EVIDENCE="$RUNNER_TEMP/resolve-evidence"
+          echo "evidence=$EVIDENCE" >> "$GITHUB_OUTPUT"
+          snapshot="$(python3 scripts/ci/speed_pins.py snapshot "$DOCS_HUB_APT_SOURCES")"
+          python3 scripts/ci/speed_pins.py sources --snapshot "$snapshot" > "$RUNNER_TEMP/debian.sources"
+          mv "$RUNNER_TEMP/debian.sources" "$DOCS_HUB_APT_SOURCES"
+          python3 scripts/ci/bounded_apt.py --budget 120 --evidence "$EVIDENCE/update" -- apt-get update --error-on=any -o Acquire::Retries=0 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
+          valgrind="$(apt-cache policy valgrind | sed -n 's/^  Candidate: //p')"
+          libc6_dbg="$(apt-cache policy libc6-dbg | sed -n 's/^  Candidate: //p')"
+          libc6="$(dpkg-query -W -f='${Version}' libc6)"
+          python3 scripts/ci/speed_pins.py write --snapshot "$snapshot" --valgrind "$valgrind" \
+            --libc6 "$libc6" --libc6-dbg-candidate "$libc6_dbg" --out "$RUNNER_TEMP/packages.json"
+          cp "$RUNNER_TEMP/packages.json" docker/speed/packages.json
+
+      - name: Upload the resolve step's apt evidence
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apt-evidence-speed-rebaseline-resolve
+          path: ${{ steps.resolve.outputs.evidence }}
+
+      - name: Install git, the Postgres client and valgrind
+        id: apt
+        timeout-minutes: 10
+        env:
+          DOCS_HUB_APT_SOURCES: /etc/apt/sources.list.d/debian.sources
+        run: |
+          : "${DOCS_HUB_APT_SOURCES:?set DOCS_HUB_APT_SOURCES to the deb822 file to write}"
+          EVIDENCE="$RUNNER_TEMP/apt-evidence"
+          echo "evidence=$EVIDENCE" >> "$GITHUB_OUTPUT"
+          python3 scripts/ci/speed_pins.py sources --pins docker/speed/packages.json > "$RUNNER_TEMP/debian.sources"
+          pins="$(python3 scripts/ci/speed_pins.py packages --pins docker/speed/packages.json)"
+          mapfile -t counted <<< "$pins"
+          mv "$RUNNER_TEMP/debian.sources" "$DOCS_HUB_APT_SOURCES"
+          python3 scripts/ci/bounded_apt.py --budget 120 --evidence "$EVIDENCE/update" -- apt-get update --error-on=any -o Acquire::Retries=0 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
+          python3 scripts/ci/bounded_apt.py --budget 420 --evidence "$EVIDENCE/install" -- apt-get install -o Acquire::Retries=0 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -y --no-install-recommends git postgresql-client "${counted[@]}"
+          # The runner owns the workspace; git runs as root.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Upload apt evidence
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apt-evidence-speed-rebaseline
+          path: ${{ steps.apt.outputs.evidence }}
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.pr.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Build the virtualenv from the speed lock
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install --require-hashes -r requirements-speed.txt
+
+      - name: Measure this commit's workloads
+        id: measure
+        run: |
+          "$RUNNER_TEMP/venv/bin/python" scripts/ci/speed.py measure \
+            --database docs_speed --out "$RUNNER_TEMP/measurement.json"
+          # runner.temp can name the host's path here.
+          echo "temp=$RUNNER_TEMP" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the measurement and the pins
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: speed-rebaseline
+          path: |
+            ${{ steps.measure.outputs.temp }}/measurement.json
+            ${{ steps.measure.outputs.temp }}/packages.json
+          if-no-files-found: error
+
+  push:
+    needs: [pr, measure]
+    environment: master-push
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      # The scripts this job runs come from here, never from the fetched branch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: trusted
+          persist-credentials: false
+
+      - name: Make a fresh directory for the artifact
+        id: data
+        run: |
+          data="$RUNNER_TEMP/rebaseline-data"
+          if [ -e "$data" ] || [ -L "$data" ]; then
+            echo "$data already exists: the artifact goes only where this job made a directory" >&2
+            exit 1
+          fi
+          mkdir "$data"
+          echo "dir=$data" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: speed-rebaseline
+          path: ${{ steps.data.outputs.dir }}
+
+      - name: Push the pins and the rebaseline to the pull request branch
+        env:
+          DOCS_HUB_MASTER_PUSH_DEPLOY_KEY: ${{ secrets.DOCS_HUB_MASTER_PUSH_DEPLOY_KEY || secrets.MASTER_PUSH_DEPLOY_KEY }}
+          DOCS_HUB_REPO: ${{ github.repository }}
+          DOCS_HUB_BRANCH: ${{ needs.pr.outputs.branch }}
+          DOCS_HUB_SHA: ${{ needs.pr.outputs.sha }}
+          DOCS_HUB_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          DOCS_HUB_DATA: ${{ steps.data.outputs.dir }}
+          DOCS_HUB_TRUSTED: ${{ github.workspace }}/trusted
+        run: |
+          if [ -z "${DOCS_HUB_MASTER_PUSH_DEPLOY_KEY:-}" ]; then
+            echo "DOCS_HUB_MASTER_PUSH_DEPLOY_KEY is empty: the master-push environment is missing its secret" >&2
+            exit 1
+          fi
+          eval "$(ssh-agent -s)" >/dev/null
+          trap 'kill "$SSH_AGENT_PID" 2>/dev/null || true' EXIT
+          ssh-add <(printf '%s\n' "$DOCS_HUB_MASTER_PUSH_DEPLOY_KEY") >/dev/null
+          unset DOCS_HUB_MASTER_PUSH_DEPLOY_KEY
+          mkdir -p ~/.ssh
+          # Keys pinned from https://api.github.com/meta (ssh_keys); refresh on rotation.
+          printf '%s\n' \
+            'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' \
+            'github.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCj7ndNxQowgcQnjshcLrqPEiiphnt+VTTvDP6mHBL9j1aNUkY4Ue1gvwnGLVlOhGeYrnZaMgRK6+PKCUXaDbC7qtbW8gIkhL7aGCsOr/C56SJMy/BCZfxd1nWzAOxSDPgVsmerOBYfNqltV9/hWCqBywINIR+5dIg6JTJ72pcEpEjcYgXkE2YEFXV1JHnsKgbLWNlhScqb2UmyRkQyytRLtL+38TGxkxCflmO+5Z8CSSNY7GidjMIZ7Q4zMjA2n1nGrlTDkzwDCsw+wqFPGQA179cnfGWOWRVruj16z6XyvxvjJwbz0wQZ75XK5tKSb7FNyeIEs4TT4jk+S4dhPeAUC5y+bDYirYgM4GC7uEnztnZyaVWQ7B381AK4Qdrwt51ZqExKbQpTUNn+EjqoTwvqNj4kqx5QUCI0ThS/YkOxJCXmPUWZbhjpCg56i+2aB6CmK2JGhn57K5mj0MNdBXA4/WnwH6XoPWJzK5Nyu2zB3nAZp+S5hpQs+p1vN1/wsjk=' \
+            >> ~/.ssh/known_hosts
+          export GIT_SSH_COMMAND='ssh -o StrictHostKeyChecking=yes'
+          repo="$RUNNER_TEMP/rebaseline-repo"
+          scripts="$DOCS_HUB_TRUSTED/scripts/ci"
+          git init -q "$repo"
+          git -C "$repo" remote add origin "git@github.com:$DOCS_HUB_REPO.git"
+          git -C "$repo" fetch --quiet origin "refs/heads/$DOCS_HUB_BRANCH:refs/remotes/origin/head" \
+            "refs/heads/$DOCS_HUB_DEFAULT_BRANCH:refs/remotes/origin/default"
+          head="$(git -C "$repo" rev-parse refs/remotes/origin/head)"
+          if [ "$head" != "$DOCS_HUB_SHA" ]; then
+            echo "$DOCS_HUB_BRANCH is at $head, not the measured $DOCS_HUB_SHA: the pull request head moved; dispatch again" >&2
+            exit 1
+          fi
+          git -C "$repo" checkout -q -B push "$head"
+          base="$(git -C "$repo" merge-base "$head" refs/remotes/origin/default)"
+          if ! git -C "$repo" diff --quiet "$base" "$head" -- .github/speed-budget.json; then
+            echo "$DOCS_HUB_BRANCH already changes .github/speed-budget.json since $base: drop that commit as CONTRIBUTING.md's \"Keep exactly one rebaseline commit\" says, then dispatch again" >&2
+            exit 1
+          fi
+          git -C "$repo" config user.name 'github-actions[bot]'
+          git -C "$repo" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          python3 -I "$scripts/speed_pins.py" packages --pins "$DOCS_HUB_DATA/packages.json" > /dev/null
+          if ! cmp -s "$DOCS_HUB_DATA/packages.json" "$repo/docker/speed/packages.json"; then
+            cp "$DOCS_HUB_DATA/packages.json" "$repo/docker/speed/packages.json"
+            git -C "$repo" add docker/speed/packages.json
+            git -C "$repo" commit -q -m "ci(speed): move the apt snapshot and pins to the new speed image's"
+          fi
+          declarations="$(python3 -I "$scripts/speed.py" rebaseline \
+            --measurements "$DOCS_HUB_DATA/measurement.json" --budget "$repo/.github/speed-budget.json")"
+          if [ -n "$(git -C "$repo" status --porcelain -- .github/speed-budget.json)" ]; then
+            git -C "$repo" add .github/speed-budget.json
+            printf '%s\n\n%s\n' 'chore(speed): rebaseline the speed budget for the new toolchain' \
+              "$declarations" | git -C "$repo" commit -q -F -
+          fi
+          if [ "$(git -C "$repo" rev-parse HEAD)" = "$head" ]; then
+            echo "::notice::The pins and the budget already match this image: nothing to push"
+            echo "### The pins and the budget already match this image: nothing to push" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git -C "$repo" push origin "HEAD:refs/heads/$DOCS_HUB_BRANCH"

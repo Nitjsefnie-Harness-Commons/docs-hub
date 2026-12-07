@@ -116,7 +116,8 @@ The `type` is one of `build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`,
 `refactor`, `revert`, `style` or `test`; the `(scope)` and the `!` (a
 breaking change) are optional, and this repository requires no particular
 scopes. Messages an automation writes follow it too: the `ratchet push`
-workflow and test-ratchet's `report` job commit as `chore(ratchet): …`, and Dependabot's `commit-message`
+workflow and test-ratchet's `report` job commit as `chore(ratchet): …`, the
+`speed rebaseline` workflow as `ci(speed): …` and `chore(speed): …`, and Dependabot's `commit-message`
 prefixes are `build` for package ecosystems and `ci` for GitHub Actions and
 Docker images, each with the scope included.
 
@@ -206,7 +207,7 @@ fields staying in the report: it must carry its declared rebaseline
 commit, taken from its own CI run's measurement. A pull request that
 moves a toolchain field (the `requirements-speed.txt` lock, the image,
 Python or valgrind) therefore stays red until that commit lands, and on a
-Dependabot pull request a maintainer adds it. Likewise, if `master`'s
+Dependabot pull request a maintainer has it added (below). Likewise, if `master`'s
 toolchain moved without a rebaseline, pull requests whose measured
 toolchain still differs from their own budget fail. Once the toolchains
 match, the ordinary budget check applies. Until then every run whose
@@ -214,8 +215,23 @@ toolchain differs from the budget's takes the paired path, refusals
 included: its counts are compared only with its own base commit's, the
 budget's counts are not consulted, and `tighten` lowers nothing.
 
-To rebaseline a Dependabot (or any other toolchain-bump) pull request,
-work from a checkout of that pull request's branch:
+To rebaseline a pull request that moves the speed image or the speed lock
+(a Dependabot one included), dispatch the `speed rebaseline` workflow from
+`master` with its number: `gh workflow run speed-rebaseline.yml -f pr=<number>`.
+It measures the pull request's head in that head's own speed image, after
+moving `docker/speed/packages.json` to that image's snapshot and versions
+(below), and pushes to the pull request branch with the `master-push`
+deploy key, so the push starts CI. It pushes up to two `github-actions[bot]`
+commits: `ci(speed): …` with the pins file alone when the pins moved, then
+`chore(speed): rebaseline the speed budget for the new toolchain` with the
+budget alone and the printed `Budget-Raise:` lines as its body (steps 2
+and 3 below, run on that measurement by `master`'s scripts). It refuses a
+pull request that is not open or whose head is in a fork or is the default
+branch, a head that moved while it measured (dispatch again), and a branch
+whose budget already differs from its merge base with `master` (drop that
+commit first, as below); with nothing to change it pushes nothing.
+
+By hand, the fallback, work from a checkout of that pull request's branch:
 
 1. Download its CI run's artifact with
    `gh run download <run-id> -n speed-measurement`, which writes
@@ -255,16 +271,16 @@ keeps a merge commit that kept the branch current with `master`; without it
 the rebase flattens the merge and copies `master`'s commits onto the branch,
 which turns `base-freshness` red). Later commits must not touch
 the budget, and R1 must be the window's only budget edit; dropping it
-restores the budget to the branch base's. Then run the procedure above
-once using the new run's measurement, so the printed from-values match
+restores the budget to the branch base's. Then dispatch `speed rebaseline`
+again, or run the procedure above once using the new run's measurement, so the printed from-values match
 the window's base. Updating the already-pushed branch after this rewrite
 requires a force-with-lease push against the fetched pull request head.
 If both rebaseline commits are kept instead, put any missing window net
 declaration lines into the message of the second rebaseline commit (a
 commit that changes the budget; the line in an empty commit does not
 count); the gate names each missing one. `@dependabot recreate`, or a superseding
-Dependabot pull request, drops the commit, and it is redone from the new
-run's artifact.
+Dependabot pull request, drops the commit, and it is redone by a new
+dispatch or from the new run's artifact.
 
 The speed job runs in a container from the image `docker/speed/Dockerfile`
 pins by digest, and installs valgrind and `libc6-dbg` at exact versions from
@@ -316,8 +332,13 @@ is not the image's `libc6`). Dependabot's pull
 requests for that image (the `/docker/speed` directory of the docker
 entry in `.github/dependabot.yml`) move none of those. `libc6-dbg` depends
 on the exact `libc6` version, so once the new image's `libc6` differs from
-the pinned one, such a pull request's install step fails until a
-maintainer commit moves the three values in `docker/speed/packages.json`.
+the pinned one, such a pull request's install step fails until the three
+values in `docker/speed/packages.json` move. The `speed rebaseline` dispatch
+moves them: in the new image it reads the snapshot with `speed_pins.py
+snapshot`, writes that snapshot's sources with `speed_pins.py sources
+--snapshot` before an `apt-get update`, and records `apt-cache policy`'s
+valgrind and `libc6-dbg` candidates beside the image's `libc6` with
+`speed_pins.py write`. By hand, a maintainer commit does the same.
 
 `pip install -r requirements-dev.txt` gets the
 Python toolchain. `package.json` exists only to pin eslint and jsdom (the

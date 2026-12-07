@@ -139,6 +139,15 @@ and the attempt cap keeps a third attempt from being re-run; a re-run past
 GitHub's documented three-level `workflow_run` chain limit may not fire it
 at all. A listing or verdict it cannot get fails its own job red.
 
+`speed rebaseline` is not a gate either: a maintainer dispatches it from
+`master` with the number of a pull request that moves the speed image or
+lock. It reads the head's own image's apt snapshot and valgrind and
+`libc6-dbg` candidates into `docker/speed/packages.json`, measures the
+workloads in that image the way `speed` does, and pushes a `ci(speed)` pins
+commit and a declared `chore(speed)` rebaseline commit to the pull request
+branch with the `master-push` deploy key, running only `master`'s
+`scripts/ci/` under `python3 -I`; CONTRIBUTING.md has what it refuses.
+
 ## Conventions
 
 - TDD: write the failing test first, then the minimal implementation.
