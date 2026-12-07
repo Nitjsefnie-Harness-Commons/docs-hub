@@ -2,6 +2,8 @@
 # pylint: disable=protected-access  # Shares the speed gate suite's loader and repo root.
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -139,7 +141,10 @@ printf '%s' "$STUB_LIBC6"
 exit "${STUB_DPKG_EXIT:-0}"
 """
 _APT_CACHE = r"""#!/bin/sh
-[ "$*" = 'policy valgrind libc6-dbg' ] || { echo "stub apt-cache: unmodelled: $*" >&2; exit 99; }
+case "$*" in
+  'policy valgrind libc6-dbg'|'policy libc6-dbg valgrind') ;;
+  *) echo "stub apt-cache: unmodelled: $*" >&2; exit 99 ;;
+esac
 [ "${LC_ALL:-}" = C ] || { echo "stub apt-cache: LC_ALL is '${LC_ALL:-}', not C" >&2; exit 98; }
 printf '%s' "$STUB_POLICY"
 exit "${STUB_APT_EXIT:-0}"
@@ -181,6 +186,18 @@ def _apt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]
         for key, value in stub_env(**given).items():  # type: ignore[arg-type]
             monkeypatch.setenv(key, value)
     return configure
+
+
+@pytest.mark.parametrize("names, code", [
+    (["valgrind", "libc6-dbg"], 0), (["libc6-dbg", "valgrind"], 0), (["valgrind"], 99),
+    (["valgrind", "valgrind"], 99), (["valgrind", "libc6-dbg", "gdb"], 99)])
+def test_the_apt_cache_stand_in_takes_the_two_packages_in_either_order_and_nothing_else(
+        apt: Callable[..., None], names: list[str], code: int) -> None:
+    # apt-cache policy takes its packages in any order; the stand-in models no argv order.
+    apt()
+    done = subprocess.run(["apt-cache", "policy", *names], capture_output=True, text=True,
+                          check=False, env={**os.environ, "LC_ALL": "C"})
+    assert done.returncode == code, done.stderr
 
 
 def test_packages_resolve_todays_image_to_the_arguments_the_step_had(
