@@ -174,6 +174,12 @@ jobs:
             echo "$DOCS_HUB_BRANCH already changes $budget since $base: drop that commit as CONTRIBUTING.md's \"Keep exactly one rebaseline commit\" says, then dispatch again" >&2
             exit 1
           fi
+          # A budget master moved since the fork would conflict with the pushed one.
+          tip_blob="$(git -C "$repo" rev-parse --verify -q "refs/remotes/origin/default:$budget")" || tip_blob=absent
+          if [ "$tip_blob" != "$base_blob" ]; then
+            echo "$DOCS_HUB_DEFAULT_BRANCH changed $budget since the merge base $base: update the branch from $DOCS_HUB_DEFAULT_BRANCH first, then dispatch again once its ci gate run completes" >&2
+            exit 1
+          fi
           git -C "$repo" cat-file blob "$base_blob" > "$work/speed-budget.json"
           mismatch="$(python3 -I "$DOCS_HUB_TRUSTED/scripts/ci/speed.py" mismatch \
             --measurements "$DOCS_HUB_DATA/measurement.json" --budget "$work/speed-budget.json")"

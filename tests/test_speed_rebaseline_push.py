@@ -195,17 +195,26 @@ def test_a_toolchain_bump_lands_one_declared_rebaseline(tmp_path: Path) -> None:
     assert f"not relaxed against merge base {master}" in judged.stdout
 
 
-def test_the_merge_bases_budget_is_rebaselined_not_the_default_branch_tip(
+def test_a_default_branch_that_moved_elsewhere_still_lands_the_rebaseline(
         tmp_path: Path) -> None:
-    moved = _budget({**_TOOLCHAIN, "python": "3.15.9"}, {**_COUNTS, "service.publish": 1_200_000})
-    origin, _, head = _seed(tmp_path, later_master={_BUDGET: moved})
+    # Only the budget's blob decides: master's tip past the merge base is no refusal.
+    origin, _, head = _seed(tmp_path, later_master={"README": "master moved\n"})
     _artifact(tmp_path, origin)
     done = _push(tmp_path, head)
     assert done.returncode == 0, done.stdout + done.stderr
     assert rp._git(origin, "rev-parse", f"{_BRANCH}^") == head
-    # The tip would declare python's move and no publish raise; the merge base declares these.
     assert _message(origin) == "\n".join([_BUDGET_COMMIT[0], "", *_DECLARATIONS]) + "\n"
     assert rp._git(origin, "show", f"{_BRANCH}:{_BUDGET}") + "\n" == _budget(_BUMPED, _RAISED)
+
+
+def test_a_default_branch_whose_budget_moved_since_the_merge_base_is_refused(
+        tmp_path: Path) -> None:
+    # A tighten on master after the fork: the commit would conflict with master's budget.
+    tightened = _budget(_TOOLCHAIN, {**_COUNTS, "cli.text": 4_999_999})
+    origin, _, head = _seed(tmp_path, later_master={_BUDGET: tightened})
+    _artifact(tmp_path, origin)
+    _refused(tmp_path, origin, head, head, "update the branch from master first")
+    assert not (tmp_path / "rebaseline-work/speed-budget.json").exists()
 
 
 @pytest.mark.parametrize("counts", [_COUNTS, {**_COUNTS, "cli.text": 4_000_000}, _RAISED])
