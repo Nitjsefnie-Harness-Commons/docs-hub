@@ -303,13 +303,16 @@ exec PYTHON "$@"
 """
 
 
+_FIXTURE_SOURCES = object()  # _install's default: the sources file it writes in tmp_path
+
+
 def _install(tmp_path: Path, image: str | None = None, fail: str = "",
-             sources: str | None = "default", **apt: Any,
+             sources: str | None | object = _FIXTURE_SOURCES, **apt: Any,
              ) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
     """Run the install step in an image whose sources file holds `image` (default: one built
     at 20261123T000000Z); `apt` is what the stubbed dpkg-query and apt-cache answer
-    (sp.stub_env). `sources` None leaves DOCS_HUB_APT_SOURCES out, "default" is a file in
-    tmp_path, anything else is the value given. The host's /etc is never named."""
+    (sp.stub_env). `sources` None leaves DOCS_HUB_APT_SOURCES out, a string is its value,
+    and by default it names the fixture's file in tmp_path. The host's /etc is never named."""
     repo, runner, log = tmp_path / "repo", tmp_path / "runner", tmp_path / "calls.log"
     (repo / "scripts/ci").mkdir(parents=True)
     shutil.copyfile(f._REPO / "scripts/ci/speed_pins.py", repo / "scripts/ci/speed_pins.py")
@@ -318,9 +321,8 @@ def _install(tmp_path: Path, image: str | None = None, fail: str = "",
     _stub(tmp_path / "bin/python3", log, _PYTHON3.replace("PYTHON", shlex.quote(sys.executable)))
     sp.apt_stubs(tmp_path / "bin")
     runner.mkdir()
-    target = {} if sources is None else {
-        "DOCS_HUB_APT_SOURCES":
-            str(tmp_path / "debian.sources") if sources == "default" else sources}
+    target = {} if sources is None else {"DOCS_HUB_APT_SOURCES": str(
+        tmp_path / "debian.sources" if sources is _FIXTURE_SOURCES else sources)}
     done = _run_step(_INSTALL, repo, runner, {
         **target, **sp.stub_env(**apt), "HOME": str(tmp_path), "GITHUB_WORKSPACE": str(repo),
         "STUB_SEEN": str(tmp_path / "seen"), "STUB_FAIL": fail}, tmp_path / "bin")
