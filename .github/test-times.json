@@ -588,7 +588,8 @@
         0.16
       ],
       "tests/test_speed_rebaseline.py": [
-        3.2
+        3.2,
+        4.79
       ],
       "tests/test_speed_rebaseline_push.py": [
         6.53,
@@ -755,7 +756,8 @@
         0.15
       ],
       "tests/test_speed_rebaseline.py": [
-        4.57
+        4.57,
+        3.22
       ],
       "tests/test_speed_rebaseline_push.py": [
         6.2
