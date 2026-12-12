@@ -1,19 +1,33 @@
-// docs-hub SPA: hash-routed screens over live backend data.
+// docs-hub SPA — hash-routed screens, live backend data.
+// Routes:
+//   #/                  → index
+//   #/d/<slug>          → doc viewer (chrome + iframe)
+//   #/d/<slug>/v<n>     → doc viewer at specific version
+//   #/d/<slug>/versions → version history
 
-const $ =(sel, root = document) => root.querySelector(sel);
+const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
-// A slug comes from the URL hash, so it is attacker-controllable. Encode per segment ('/' is a
-// legitimate separator) so a crafted one cannot append a query or fragment to a request made with the reader's cookie.
+// A slug reaches this file from the URL hash, so it is attacker-controllable
+// even though the server only ever mints slugs matching [a-z0-9/_-]. Encode it
+// per SEGMENT — '/' is a legitimate separator inside a slug — before putting it
+// in a URL, so a crafted one cannot append a query string or a fragment to a
+// request the reader's browser makes with the reader's cookie.
 const apiSlug = (slug) => String(slug).split('/').map(encodeURIComponent).join('/');
 
+// ─────────────────────────── data layer ───────────────────────────
+
 let _docs = null;        // cached GET /api/list
-const _versions = new Map();  // a Map, not an object: a slug of `__proto__` would write the prototype
+const _versions = new Map();  // slug → GET /api/versions/<slug>
+                              // a Map, not an object literal: the slug comes
+                              // from the URL hash, and `obj[slug] = …` with a
+                              // slug of `__proto__` writes the prototype.
 let _whoami = null;      // cached GET /api/whoami
-let _lastSig = null;     // signature of the rendered screen (poll gate)
+let _lastSig = null;     // signature of the currently-rendered screen (poll gate)
 
 async function fetchJSON(url, retries = 2) {
-  // 5xx retries; 4xx fails at once.
+  // Retry transient failures (server restart races, momentary network blips)
+  // before bubbling. 5xx retries; 4xx falls through immediately.
   let lastErr;
   for (let i = 0; i <= retries; i++) {
     try {
@@ -47,7 +61,8 @@ async function loadVersions(slug, force = false) {
       const j = await fetchJSON('/api/versions/' + apiSlug(slug));
       _versions.set(slug, j.versions || []);
     } catch {
-      // A failed refresh keeps the cached list; only a first load seeds [].
+      // On a forced refresh failure, keep whatever we already had rather
+      // than clobbering it to []. Only seed [] on a true first-load failure.
       if (!_versions.has(slug)) _versions.set(slug, []);
     }
   }
@@ -61,6 +76,8 @@ async function loadWhoami() {
   }
   return _whoami;
 }
+
+// ─────────────────────────── utilities ───────────────────────────
 
 function fmtBytes(n) {
   if (n < 1024) return n + ' b';
@@ -115,12 +132,16 @@ function esc(s) {
 
 function uniq(arr) { return [...new Set(arr)]; }
 
-// Takes a format, not a doc: a slug's history may mix formats, so callers pass the version on screen's.
+// The chip marking a Markdown version. It takes a FORMAT rather than a doc
+// because a slug's history may mix formats: every caller passes the format of
+// the version actually on screen, which for the index row is the latest one.
 function formatChip(format) {
   return format === 'markdown'
     ? '<span class="fmt" title="Markdown source, rendered by the hub">md</span>'
     : '';
 }
+
+// ─────────────────────────── filter state ───────────────────────────
 
 const FILTER = {
   q: '', project: '', agent: '', tag: '',
@@ -168,6 +189,8 @@ function applyFilters(docs) {
   out.sort((a, b) => dir * cmp(a, b));
   return out;
 }
+
+// ─────────────────────────── screens ───────────────────────────
 
 function renderTopbar(opts = {}) {
   const crumbs = opts.crumbs || [];
@@ -434,7 +457,7 @@ function wireDocViewer(slug) {
         body: JSON.stringify({ public: !doc.public }),
       });
       if (r.ok) {
-        await loadDocs(true);
+        await loadDocs(true);   // drop the stale flag from the cached list
         render();
       }
     } finally {
@@ -555,7 +578,11 @@ function renderError(err) {
   `;
 }
 
-// Poll signatures cover server-driven state only; FILTER is local, so it must not trigger a re-render.
+// ─────────────────────────── poll signatures ───────────────────────────
+// A cheap deterministic string of the SERVER-DRIVEN state each screen
+// depends on, so the poll loop re-renders only when that data changes.
+// Local-only state (the index filter/sort in FILTER) is intentionally NOT
+// included — the poll never changes it, so it must not trigger a re-render.
 
 function sigIndex() {
   // '|' / '\n' are safe delimiters: slugs and ISO timestamps never contain them.
@@ -571,10 +598,13 @@ function sigVersions(slug) {
     .join('\n');
 }
 
-// Keyed on the one displayed version: a pinned /v<n> never changes on publish, a bare slug follows latest.
+// The viewer keys off the ONE version on screen, not the whole list. A route
+// pinned to /v<n> resolves to n (never changes on publish → no reload); a bare
+// slug resolves to latest (bumps when a new version lands → iframe swaps).
 function sigViewer(route) {
   const doc = (_docs || []).find((d) => d.slug === route.slug);
-  // Versions are 1-based, so ?? is safe. The public flag is included so a poll picks up toggles.
+  // version is 1-based; ?? is safe here (0 never occurs as a pinned version).
+  // The public flag is part of the signature so a poll picks up toggles.
   return String(route.version ?? (doc && doc.latest_version) ?? '?') +
     '|' + (doc && doc.public ? 'pub' : 'priv');
 }
@@ -585,6 +615,8 @@ function currentSig(route) {
   if (route.name === 'viewer') return sigViewer(route);
   return null;
 }
+
+// ─────────────────────────── router ───────────────────────────
 
 function parseRoute() {
   const h = location.hash.replace(/^#/, '') || '/';
@@ -603,6 +635,7 @@ async function render() {
   document.removeEventListener('keydown', _docKeydown);
   const route = parseRoute();
   const root = $('#app');
+  // No initializer: every branch below, including the catch, assigns it.
   let html;
   try {
     await loadWhoami();
@@ -643,6 +676,11 @@ async function render() {
   _lastSig = currentSig(route);
 }
 
+// ─────────────────────────── poll loop ───────────────────────────
+// One global, route-aware timer. Each tick force-refreshes the current
+// screen's data and re-renders only when its signature changed. Pauses
+// while the tab is hidden; fires once immediately when the tab is reshown.
+
 const POLL_MS = 30_000;
 
 function indexFilterFocused() {
@@ -651,9 +689,9 @@ function indexFilterFocused() {
 }
 
 function maybeRerender(sig) {
-  if (sig === _lastSig) return;
+  if (sig === _lastSig) return;                 // signature gate: nothing changed
   if (parseRoute().name === 'index' && indexFilterFocused()) return; // defer mid-filter
-  render();
+  render();                                     // render() re-stamps _lastSig
 }
 
 async function pollTick() {
@@ -664,16 +702,17 @@ async function pollTick() {
       await loadDocs(true);
       maybeRerender(sigIndex());
     } else if (route.name === 'viewer') {
-      await loadDocs(true);
-      await loadVersions(route.slug, true);
-      maybeRerender(sigViewer(route));
+      await loadDocs(true);                      // refreshes latest_version
+      await loadVersions(route.slug, true);      // refreshes the new version object
+      maybeRerender(sigViewer(route));           // resolved DISPLAYED version only
     } else if (route.name === 'versions') {
       await loadDocs(true);
       await loadVersions(route.slug, true);
       maybeRerender(sigVersions(route.slug));
     }
   } catch {
-    // A failed tick is skipped: a transient blip must not replace the screen with the error view.
+    // Swallow — a failed tick is skipped, the next one recovers. Never tear
+    // the screen into the error view over a transient blip.
   }
 }
 
