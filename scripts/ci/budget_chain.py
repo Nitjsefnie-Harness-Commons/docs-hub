@@ -43,7 +43,6 @@ def show(value: object) -> str:
 
 
 def under(key: str, parent: str) -> bool:
-    """Whether the rendered key names a leaf under parent."""
     return (key.startswith(f"{parent}.")
             or key.startswith(f"{parent}["))
 
@@ -56,7 +55,6 @@ def finding(document: str, key: str, base: object, head: object,
 
 def consume_declaration(declarations: list, key: str, was: object,
                         now: object) -> bool:
-    """Pop the one declaration naming this raise exactly."""
     for index, (_document, decl_key, decl_was, decl_to) in enumerate(
             declarations):
         if decl_key == key and decl_was == was and decl_to == now:
@@ -67,7 +65,6 @@ def consume_declaration(declarations: list, key: str, was: object,
 
 def declaration_mismatch(document: str, key: str, was: object,
                          to: object) -> str:
-    """The finding for a declaration the diff does not carry exactly."""
     return (f"{document}: {key}: declaration {was} -> {to} does not match "
             "a raise in this diff — a declaration must name the exact from "
             "and to the diff carries")
@@ -111,8 +108,6 @@ def numeric_values(document: dict | None) -> dict:
 
 
 class ValueChains:
-    """Keep each contributed numeric value, including invalid intermediates."""
-
     def __init__(self, base: dict) -> None:
         self.base = numeric_values(base)
         self.entries = {key: [("base", value)] for key, value in self.base.items()}

@@ -1,4 +1,3 @@
-# tests/test_docs_repo.py
 import errno
 import logging
 import os
@@ -27,7 +26,6 @@ def test_republish_increments_version():
                              b"<h1>v2</h1>")
     assert res2["version"] == 2
     assert docs_repo.get_latest("analyst/x")["html"] == b"<h1>v2</h1>"
-    # prior version still retrievable
     v1 = docs_repo.get_version("analyst/x", 1)
     assert v1["html"] == b"<h1>v1</h1>"
 
@@ -90,7 +88,6 @@ def test_failed_republish_preserves_prior_version(monkeypatch):
     assert exc.value is error
     assert written == [path]
     assert not os.path.exists(path)
-    # Failed-republish cleanup must preserve the prior version's file.
     assert os.path.isfile(prior_path)
     assert storage.read_blob(prior_path) == b"<h1>v1</h1>"
     assert docs_repo.get_version("p/x", 1)["html"] == b"<h1>v1</h1>"
@@ -559,10 +556,8 @@ def test_purge_expired_removes_rows_and_blobs():
 
 
 def test_purge_expired_waits_for_the_per_slug_lock():
-    """The reaper removes only a slug's own version files, preserving descendant
-    slug directories. It must not run while a publish of that slug is mid-flight:
-    it could unlink the new v1.html. Both sides take the same per-slug advisory
-    lock; here a third connection holds it and purge_expired has to wait."""
+    """Reaping mid-publish could unlink the new v1.html; both take the per-slug advisory lock, held
+    here by a third connection."""
     docs_repo.publish("e/lock", "L", [], None, "analyst", b"<h1>1</h1>",
                       ttl_seconds=60)
     _backdate("e/lock")
@@ -576,16 +571,14 @@ def test_purge_expired_waits_for_the_per_slug_lock():
         holder.execute("SELECT pg_advisory_xact_lock(hashtext('e/lock'))")
         threading.Thread(target=run, daemon=True).start()
         assert not done.wait(0.3), "purge_expired ignored the per-slug lock"
-    # Leaving the block ends holder's transaction, dropping the lock.
     assert done.wait(10), "purge_expired never finished once the lock was freed"
     assert purged == [1]
     assert not os.path.exists(os.path.join(os.environ["DOCS_HUB_STORE_ROOT"], "e/lock"))
 
 
 def test_delete_docs_waits_for_the_per_slug_lock():
-    """delete_docs removes only a slug's own version files, preserving descendant
-    slug directories. It needs the same lock because it could unlink v1.html
-    written by a publish of that slug mid-flight."""
+    """delete_docs could unlink a v1.html written by a mid-flight publish, so it takes the same
+    lock."""
     docs_repo.publish("e/dlock", "D", [], None, "analyst", b"<h1>1</h1>")
     assert docs_repo.get_latest("e/dlock") is not None
     assert os.path.isdir(os.path.join(os.environ["DOCS_HUB_STORE_ROOT"], "e/dlock"))
@@ -599,7 +592,6 @@ def test_delete_docs_waits_for_the_per_slug_lock():
         holder.execute("SELECT pg_advisory_xact_lock(hashtext('e/dlock'))")
         threading.Thread(target=run, daemon=True).start()
         assert not done.wait(0.3), "delete_docs ignored the per-slug lock"
-    # Leaving the block ends holder's transaction, dropping the lock.
     assert done.wait(10), "delete_docs never finished once the lock was freed"
     assert deleted == [(1, [])]
     assert not os.path.exists(os.path.join(os.environ["DOCS_HUB_STORE_ROOT"], "e/dlock"))
@@ -628,7 +620,5 @@ def test_versions_of_one_slug_may_differ_in_format():
 def test_publish_rejects_unknown_format():
     with pytest.raises(ValueError, match="invalid format"):
         docs_repo.publish("m/bad", "B", [], None, "analyst", b"x", fmt="rtf")
-    # The rejection happens before anything is written, so the slug is left
-    # with neither a doc row nor a blob directory.
     assert docs_repo.get_latest("m/bad") is None
     assert not os.path.exists(os.path.join(os.environ["DOCS_HUB_STORE_ROOT"], "m", "bad"))

@@ -1,17 +1,12 @@
-"""Render a stored Markdown source into a complete, self-contained HTML page.
-
-The hub stores what was published and never rewrites it; this module is the
-serve-time view of a Markdown version for browsers. `html=False` makes
-markdown-it escape any raw HTML in the source, so a Markdown document can
-never carry a script — unlike a published HTML document, which is trusted
-agent output and served verbatim.
-"""
+"""Serve-time HTML page for a stored Markdown version."""
 from __future__ import annotations
 
 import html
 
 from markdown_it import MarkdownIt
 
+# html=False escapes raw HTML in the source, so a Markdown document never
+# carries a script (published HTML is trusted and served verbatim).
 _MD = MarkdownIt("commonmark", {"html": False, "linkify": False,
                                 "typographer": False}).enable(
     ["table", "strikethrough"])
@@ -56,11 +51,7 @@ img { max-width: 100%; }
 
 
 def render_markdown(source: bytes, title: str) -> str:
-    """A whole HTML page showing `source` rendered, titled `title`.
-
-    `source` is the stored Markdown blob; undecodable bytes become U+FFFD
-    rather than raising, so a mis-encoded upload still reads.
-    """
+    # Undecodable bytes become U+FFFD so a mis-encoded upload still reads.
     body = _MD.render(source.decode("utf-8", "replace"))
     return (
         "<!doctype html>\n<html lang=\"en\">\n<head>\n"

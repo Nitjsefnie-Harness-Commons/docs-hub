@@ -125,7 +125,6 @@ def _files(tmp_path: Path, head: dict, base: dict | None = None) -> list[str]:
 def test_check_judges_a_mismatched_head_against_the_base_file(
         speed: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str],
         count: int, code: int) -> None:
-    # Both counts are over the budget's 1300 but neither is compared to it.
     argv = _files(tmp_path, _head({"service.publish": count, "service.list": 2000}),
                   _base({"service.publish": 1000, "service.list": 2000}))
     assert speed.main(["check", *argv, "--base-measurements",

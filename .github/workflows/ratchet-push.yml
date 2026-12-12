@@ -8,8 +8,8 @@ name: ratchet push
 on:
   workflow_run:  # zizmor: ignore[dangerous-triggers]
     # The job's own if re-checks event, branch, repository and conclusion; it
-    # downloads only this repository's artifacts and fetched-master code, runs
-    # only that under python3 -I, pushes by deploy key, checks out nothing.
+    # downloads only this repository's artifacts, runs only fetched-master
+    # code, and checks out nothing.
     workflows: [ci gate]
     types: [completed]
 
@@ -66,8 +66,7 @@ jobs:
       - name: Push the tighten commit to master
         if: steps.list.outputs.staged_speed == 'true'
         env:
-          # The prefixed secret wins when both are set; the old name stays
-          # readable as a fallback for environments not yet renamed.
+          # The old secret name stays a fallback for environments not yet renamed.
           DOCS_HUB_MASTER_PUSH_DEPLOY_KEY: ${{ secrets.DOCS_HUB_MASTER_PUSH_DEPLOY_KEY || secrets.MASTER_PUSH_DEPLOY_KEY }}
           DOCS_HUB_REPO: ${{ github.repository }}
         run: |

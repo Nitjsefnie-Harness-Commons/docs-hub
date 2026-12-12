@@ -1,9 +1,4 @@
-"""HMAC session-cookie mint/verify + the auth middleware.
-
-Cookie token: <user_id>.<issued_at>.<nonce>.<hmac>, signed with the
-server-side DOCS_HUB_SESSION_SECRET. Agent requests skip the cookie and present
-the shared API key instead.
-"""
+"""HMAC session cookie and the auth middleware."""
 from __future__ import annotations
 
 import hashlib
@@ -25,8 +20,7 @@ SESSION_COOKIE_MAX_AGE = 7 * 24 * 3600
 
 _PUBLIC_PATHS = {"/health", "/login", "/logout", "/privacy"}
 
-# A /d/<slug>/v<n> path is the per-version render route — it stays auth-gated
-# even for public docs. Only the hash-less /d/<slug> (latest) route opens.
+# /d/<slug>/v<n> stays auth-gated even for public docs.
 _VERSION_PATH = re.compile(r"^/d/.+/v\d+$")
 
 
@@ -63,7 +57,6 @@ def verify_session_token(token: str) -> int | None:
 
 
 def request_api_key(request: Request) -> str:
-    """Extract the agent API key from either header form."""
     bearer = request.headers.get("authorization", "")
     if bearer.lower().startswith("bearer "):
         return bearer[7:].strip()
@@ -77,8 +70,6 @@ def has_valid_api_key(request: Request) -> bool:
 
 
 async def auth_middleware(request: Request, call_next):
-    """Allow: public paths; valid API key (agent); valid cookie (human).
-    Publishing additionally requires the API key (checked in api.py)."""
     path = request.url.path
     if path in _PUBLIC_PATHS:
         return await call_next(request)
@@ -95,9 +86,7 @@ async def auth_middleware(request: Request, call_next):
         request.state.user_id = user_id
         return await call_next(request)
 
-    # Anonymous read of a PUBLIC doc: only the hash-less /d/<slug> latest
-    # route opens. Everything else — /d/<slug>/v<n>, /api/*, the SPA shell —
-    # falls through to the normal denial below.
+    # Anonymous read of a public doc: only /d/<slug> (latest) opens.
     if path.startswith("/d/") and not _VERSION_PATH.match(path):
         if await run_db(docs_repo.is_public, path[len("/d/"):]):
             request.state.principal = "anonymous"
@@ -109,13 +98,11 @@ async def auth_middleware(request: Request, call_next):
     return RedirectResponse("/login", status_code=302)
 
 
-DELETE_TOKEN_TTL = 300  # seconds — a confirm token is good for 5 minutes
+DELETE_TOKEN_TTL = 300  # seconds
 
 
 def _canonical_filters(filters: dict) -> str:
-    """Stable string for the active (non-empty) filter values, sorted by key.
-    `confirm_token` is excluded so a confirm request body produces the same
-    canonical form as its preview request."""
+    # `confirm_token` is excluded so a confirm body matches its preview.
     items = sorted(
         (k, str(v).strip())
         for k, v in filters.items()
@@ -125,8 +112,6 @@ def _canonical_filters(filters: dict) -> str:
 
 
 def make_delete_token(filters: dict) -> str:
-    """HMAC token binding a delete to its exact filter set, format
-    <issued_at>.<hmac>."""
     issued_at = int(time.time())
     payload = f"{issued_at}.{_canonical_filters(filters)}"
     sig = hmac.new(_secret(), payload.encode("utf-8"), hashlib.sha256).hexdigest()
@@ -134,7 +119,6 @@ def make_delete_token(filters: dict) -> str:
 
 
 def verify_delete_token(token: str, filters: dict) -> bool:
-    """True iff `token` was minted for this filter set within the TTL."""
     parts = token.split(".")
     if len(parts) != 2:
         return False

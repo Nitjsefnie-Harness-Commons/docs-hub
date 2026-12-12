@@ -7,9 +7,8 @@ name: ci gate
 # Callees but size-baseline and audit leave push and pull_request to this
 # file; the rest keep only workflow_call, crons and workflow_dispatch.
 #
-# The fold fails closed on any result but success and names every offending
-# leg. Its one narrowing: base-freshness is PR-only by design, so its skip
-# passes only when the event is set and is not pull_request.
+# The fold fails closed; base-freshness is PR-only, so its skip passes only
+# when the event is set and is not pull_request.
 #
 # No leg checks commit scopes: CONTRIBUTING.md sets no scope rule.
 
@@ -34,8 +33,7 @@ jobs:
   report:
     # test-ratchet's report, here and not in the tests callee: an environment
     # secret reads empty inside a workflow_call callee. It runs nothing from
-    # the proposed tree. Its JavaScript floor tracks measured coverage and
-    # only rises; other repos' levels need SPA tests.
+    # the proposed tree. Its JavaScript floor only rises.
     needs: tests
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
@@ -99,8 +97,7 @@ jobs:
           persist-credentials: false
 
       - name: Check no tracked file carries a merge-conflict marker
-        # A marker in Markdown can look like prose to the other gates, so
-        # check every tracked file even on docs-only pushes.
+        # A marker in Markdown can look like prose to the other gates.
         run: |
           # git grep exits 1 for no match and above 1 for an error; reading
           # an error as a clean tree would be this step's false green.

@@ -39,7 +39,6 @@ def _assert_minimal_writer(job: dict[str, Any]) -> None:
 
 
 def test_every_checkout_disables_persisted_credentials():
-    # Guard the boundary: no job leaves the Actions token in .git/config.
     checkouts = [
         (path.name, job_name, step)
         for path in sorted((_REPO / ".github/workflows").glob("*"))
@@ -98,10 +97,8 @@ def _needs(job: dict[str, Any]) -> set[str]:
 
 
 def test_images_job_reads_both_postgres_dockerfiles():
-    # Both workflows resolve their Postgres service image from the images job,
-    # whose reading step spells both Dockerfiles literally — that spelling is
-    # what puts them in the base-freshness leg's derived watch set, so a
-    # digest bump landing on master demands a rebase before any PR merges.
+    # The literal Dockerfile spelling puts them in the base-freshness leg's derived watch set,
+    # so a digest bump on master demands a rebase before any PR merges.
     for filename in ("tests.yml", "release.yml"):
         job = _workflow(filename)["jobs"]["images"]
         assert {"image16", "image17"} <= set(job["outputs"]), filename
@@ -129,9 +126,7 @@ def test_images_job_resolves_both_postgres_dockerfiles(tmp_path: Path, filename:
 
 
 def test_postgres_services_need_images_and_read_its_outputs():
-    # The service image is the images job's output expression, never a literal:
-    # a digest stated anywhere else would be a second copy Dependabot's docker
-    # ecosystem cannot update.
+    # A digest stated outside the images job's output would be a copy Dependabot cannot update.
     for filename, job_names in (("tests.yml", ("suites",)),
                                 ("release.yml", ("build",))):
         jobs = _workflow(filename)["jobs"]
@@ -143,16 +138,13 @@ def test_postgres_services_need_images_and_read_its_outputs():
 
 
 def test_workflows_hold_no_postgres_digest_literal():
-    # The Dockerfiles under docker/postgres/ are the only home of the digest,
-    # whether spelled with a floating tag (postgres:16@sha256:...) or a full
-    # version (postgres:16.15@sha256:...).
+    # The Dockerfiles are the only home of the digest, floating-tag or full-version spelling alike.
     for filename in ("tests.yml", "release.yml"):
         assert re.search(
             r"postgres:\d+(?:\.\d+)?@sha256:", _workflow_text(filename)) is None, filename
 
 
 def test_dependabot_docker_directories_are_the_ones_the_images_jobs_read():
-    # Span: the update route must name the directories the images jobs read.
     updates = yaml.safe_load(
         (_REPO / ".github/dependabot.yml").read_text(encoding="utf-8"))["updates"]
     docker = next(entry for entry in updates if entry["package-ecosystem"] == "docker")
@@ -161,9 +153,8 @@ def test_dependabot_docker_directories_are_the_ones_the_images_jobs_read():
 
 
 def test_only_github_actions_updates_name_a_directory_under_dot_github():
-    # GitHub grants the `workflows` scope to the github-actions ecosystem alone,
-    # so any other ecosystem whose directory is under /.github/ gets its pull
-    # request refused with HTTP 400 (dependabot/dependabot-core#15237).
+    # GitHub grants the `workflows` scope to github-actions alone; any other ecosystem under
+    # /.github/ gets its pull request refused with HTTP 400 (dependabot/dependabot-core#15237).
     updates = yaml.safe_load(
         (_REPO / ".github/dependabot.yml").read_text(encoding="utf-8"))["updates"]
     for entry in updates:
@@ -180,10 +171,8 @@ def test_only_github_actions_updates_name_a_directory_under_dot_github():
 
 
 def test_dependabot_docker_ignore_uses_update_types():
-    # Dependabot's docker ecosystem rejects `versions` in an ignore condition
-    # (invalid version requirements there); the semantic-versioning levels go
-    # in `update-types`, and exactly the major level is pinned for postgres —
-    # any other list would silently change which updates are suppressed.
+    # The docker ecosystem rejects `versions` in an ignore condition; any list other than
+    # the major level would silently change which updates are suppressed.
     updates = yaml.safe_load(
         (_REPO / ".github/dependabot.yml").read_text(encoding="utf-8"))["updates"]
     docker = next(entry for entry in updates if entry["package-ecosystem"] == "docker")
@@ -197,8 +186,8 @@ def test_dependabot_docker_ignore_uses_update_types():
 
 
 def test_dependabot_groups_every_pip_version_update_into_one_pull_request():
-    # One group over every name, so a week's speed-lock bumps need one rebaseline;
-    # no applies-to keeps it to version updates and leaves security updates ungrouped.
+    # One group: a week's speed-lock bumps need one rebaseline. No applies-to leaves
+    # security updates ungrouped.
     updates = yaml.safe_load(
         (_REPO / ".github/dependabot.yml").read_text(encoding="utf-8"))["updates"]
     pip = [entry for entry in updates if entry["package-ecosystem"] == "pip"]

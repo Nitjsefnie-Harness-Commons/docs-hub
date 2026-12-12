@@ -1,9 +1,4 @@
-"""Structure pins over ratchet-push.yml across the two workflows.
-
-The run-id fallback is pinned behaviourally: the listing step's script
-runs under bash -e against a stub `gh` recording the artifacts
-endpoint it was called with (as in tests/test_tag_waiter.py).
-"""
+"""Structure pins over ratchet-push.yml across the two workflows."""
 import json
 import os
 import shlex
@@ -86,9 +81,7 @@ def test_the_push_never_cancels_a_run_mid_push() -> None:
 
 
 def test_the_listing_step_sets_only_the_prefixed_run_id_variable() -> None:
-    # Workflow-set variables carry the DOCS_HUB_ prefix. The old name is never
-    # set; the script below still reads it as a fallback so anything still
-    # exporting it keeps working.
+    # The old name is never set; the script still reads it as a fallback.
     env = _step("List the triggering run's artifacts")["env"]
     assert "DOCS_HUB_RUN_ID" in env
     assert "RUN_ID" not in env
@@ -174,10 +167,8 @@ def test_the_run_id_reaches_the_artifacts_url(
 
 
 def test_the_deploy_key_is_prefixed_and_falls_back_to_the_old_secret() -> None:
-    # GitHub's || is falsy-on-empty: both secrets set -> the prefixed name
-    # wins; the old one alone still authenticates, never as its own variable.
+    # GitHub's || is falsy-on-empty: the prefixed secret wins, the old alone still authenticates.
     env = _step("Push the tighten commit to master")["env"]
-    # The secret cannot be run locally; check the names and their order.
     expression = env["DOCS_HUB_MASTER_PUSH_DEPLOY_KEY"]
     assert "secrets.DOCS_HUB_MASTER_PUSH_DEPLOY_KEY" in expression
     assert "secrets.MASTER_PUSH_DEPLOY_KEY" in expression

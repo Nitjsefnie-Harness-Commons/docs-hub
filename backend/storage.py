@@ -1,8 +1,4 @@
-"""Document blob storage on local disk + slug validation.
-
-Layout: <DOCS_HUB_STORE_ROOT>/<slug>/v<N>.html or v<N>.md — one immutable file per
-version, the extension following the version's format.
-"""
+"""Document blob storage on local disk and slug validation."""
 from __future__ import annotations
 
 import errno
@@ -13,14 +9,11 @@ import stat
 
 from backend.settings import required
 
-# slug: lowercase alnum segments joined by '/'; segment chars [a-z0-9_-];
-# each segment starts and ends alphanumeric; no '..', no leading/trailing '/'.
 _SEGMENT = r"[a-z0-9]([a-z0-9_-]*[a-z0-9])?"
 _SLUG_RE = re.compile(rf"^{_SEGMENT}(/{_SEGMENT})*$")
 
-# The extensions a version may be stored under, one per stored format.
-# Checked alongside the slug so a caller that derives the extension wrongly
-# cannot name a path outside that pair.
+# One extension per stored format; checked so a wrongly derived extension
+# cannot name another path.
 _EXTS = ("html", "md")
 _VERSION_FILE_RE = re.compile(r"v[0-9]+\.(html|md)")
 
@@ -34,17 +27,13 @@ def _store_root() -> str:
 
 
 def blob_path(slug: str, version: int, ext: str = "html") -> str:
-    """Absolute path for a version's file.
-
-    Raises ValueError on a bad slug, an extension outside `_EXTS`, or a path
-    resolving outside the store."""
     if not is_valid_slug(slug):
         raise ValueError(f"invalid slug: {slug!r}")
     if ext not in _EXTS:
         raise ValueError(f"invalid ext: {ext!r}")
     root = os.path.realpath(_store_root())
     path = os.path.realpath(os.path.join(_store_root(), slug, f"v{version}.{ext}"))
-    # Every checked path is strictly below the store root, so include the separator.
+    # The separator keeps a sibling like "<root>-x" from matching.
     if not path.startswith(root + os.sep):
         raise ValueError(f"path escapes store: {slug!r}")
     return path
@@ -52,7 +41,7 @@ def blob_path(slug: str, version: int, ext: str = "html") -> str:
 
 def store_blob(slug: str, version: int, html: bytes,
                ext: str = "html") -> tuple[str, int, str]:
-    """Write the version's file verbatim. Returns (path, byte_size, sha256_hex)."""
+    # Returns (path, byte_size, sha256_hex).
     root = os.path.realpath(_store_root())
     path = os.path.realpath(blob_path(slug, version, ext))
     if not path.startswith(root + os.sep):
@@ -73,15 +62,8 @@ def read_blob(path: str) -> bytes:
 
 
 def delete_doc(slug: str) -> None:
-    """Remove a slug's own regular version files; listdir absence is a no-op.
-
-    Each matching entry is classified with lstat, whose errors propagate.
-    Directories are skipped; other nonregular entries raise OSError(EPERM).
-    Regular entries are realpath-guarded inside the store, then unlinked.
-    Escaping directory or regular-file paths raise OSError(EPERM).
-    Finally rmdir removes an empty directory; ENOTEMPTY preserves children
-    and other entries, while other rmdir errors propagate.
-    """
+    # Only the slug's own regular version files go; ENOTEMPTY on the final
+    # rmdir keeps a directory that still holds children or other entries.
     if not is_valid_slug(slug):
         raise ValueError(f"invalid slug: {slug!r}")
     root = os.path.realpath(_store_root())

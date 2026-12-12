@@ -23,7 +23,6 @@ def pytest_collection_modifyitems(items):
 
 @pytest.fixture(scope="session")
 def _test_env(tmp_path_factory):
-    # Recreate a clean docs_test DB.
     subprocess.run(["dropdb", "--if-exists", "docs_test"], check=True)
     subprocess.run(["createdb", "docs_test"], check=True)
     subprocess.run(["psql", "-q", "-d", "docs_test", "-f", str(_SCHEMA)], check=True)
@@ -59,7 +58,6 @@ def _database(request):
 
 @pytest.fixture(autouse=True)
 def _clean_tables(request):
-    """Truncate docs tables before each non-portable test."""
     if not _portable(request.node):
         from backend import db
         with db.docs_conn() as c:

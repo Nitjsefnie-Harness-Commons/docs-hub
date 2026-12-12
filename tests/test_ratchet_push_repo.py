@@ -1,8 +1,4 @@
-"""The repository name in ratchet-push.yml: prefixed, with the old name as fallback.
-
-Each step reads it in its own script, so each is run against the four
-cases of tests/test_tag_waiter.py; the harnesses are test_ratchet_push's.
-"""
+"""The repository name in ratchet-push.yml: prefixed, with the old name as fallback."""
 # pylint: disable=protected-access  # Reuse the sibling suite's harnesses.
 from pathlib import Path
 

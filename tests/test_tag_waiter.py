@@ -249,9 +249,8 @@ def test_missing_aggregate_with_push_rows_times_out(tmp_path: Path):
     ("https://github.com/example/repository/actions/runs/99/job/1", 99),
 ])
 def test_unidentified_rows_are_judged(tmp_path: Path, url: str, run_id: int):
-    # Fail closed: a row whose producing run cannot be identified (no
-    # /actions/runs/<id> in its html_url, or an id the runs listing never
-    # returned) is judged even when an identified push run exists.
+    # Fail closed: a row whose run has no /actions/runs/<id> in its html_url, or an id the
+    # runs listing never returned, is judged even when an identified push run exists.
     checks = [_check(name) for name in _REQUIRED]
     checks.append(_check("security-review", "failure", html_url=url))
     result = _run_waiter(tmp_path, checks, runs=[_run(run_id, "push")])

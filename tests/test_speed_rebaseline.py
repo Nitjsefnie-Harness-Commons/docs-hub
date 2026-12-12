@@ -1,9 +1,4 @@
-"""speed-rebaseline.yml: one dispatch rebaselines a speed-image bump from data alone.
-
-Each step that decides runs under its job's shell with a stand-in at its
-boundary (gh); tests/test_speed_rebaseline_push.py runs the push step against
-a local bare remote.
-"""
+"""speed-rebaseline.yml: one dispatch rebaselines a speed-image bump from data alone."""
 # pylint: disable=protected-access  # Shares the sibling workflow suites' harnesses.
 from __future__ import annotations
 
@@ -82,15 +77,13 @@ def _download(steps: list[dict[str, Any]]) -> dict[str, Any]:
 
 def test_the_download_takes_the_run_the_pr_job_found_into_the_data_directory() -> None:
     download = _download(_workflow()["jobs"]["push"]["steps"])
-    # The pr job's run_id output is pinned to this step's own in the job test above.
     assert (download["path"], download["run-id"]) == (
         f"${{{{ steps.{_step('push', _DATA)['id']}.outputs.dir }}}}",
         "${{ needs.pr.outputs.run_id }}")
 
 
 def test_both_consumers_read_the_artifact_and_file_the_speed_leg_writes() -> None:
-    # speed.yml's measure and upload steps are the producer; ratchet-push.yml and this
-    # workflow consume them by the artifact's name and the file's name.
+    # speed.yml's measure and upload steps produce; ratchet-push.yml and this workflow consume.
     upload, measure = sw._step(sw._UPLOAD)["with"], sw._step(sw._MEASURE)
     (written,) = re.findall(r'--out "\$RUNNER_TEMP/([^"/]+)"', measure["run"])
     assert f"${{{{ steps.{measure['id']}.outputs.temp }}}}/{written}" in upload["path"].splitlines()
@@ -115,14 +108,11 @@ def test_every_workflow_that_pins_githubs_host_keys_pins_the_same_lines() -> Non
 
 
 def test_the_measurement_is_found_in_the_ci_gate_workflow() -> None:
-    # The step names ci-gate.yml by file; that file is the gate whose speed leg uploads it.
     assert rc._workflow("ci-gate.yml")["name"] == "ci gate"
     assert "/actions/workflows/ci-gate.yml/runs?" in _step("pr", _RUN)["run"]
 
 
-# Answers `gh api` as the REST API would for the routes the pr job reads, filtering
-# the runs itself; any other call fails. The API documents no run order, so the
-# runs keep the fixture's.
+# The API documents no run order, so the runs keep the fixture's.
 _GH = """#!/usr/bin/env python3
 import json, os, subprocess, sys
 from urllib.parse import parse_qsl, urlsplit

@@ -1,27 +1,4 @@
-"""Unit cover for `docs_hub_cli`, in-process.
-
-tests/test_cli.py drives the CLI as a subprocess against a real server, which
-proves the two halves agree but measures no coverage (a child interpreter is
-not traced) and cannot reach the failure paths -- a 502 from Cloudflare, a
-connection refused, a missing API key. Those live here, with the transport
-faked.
-
-THE IMPORT-TIME GOTCHA. `docs_hub_cli.cli` evaluates
-
-    _DEFAULT_URL = setting("DOCS_HUB_URL", "")
-
-at import, so setting DOCS_HUB_URL inside a test changes nothing: the module
-object was built when pytest collected this file. Every test here therefore
-assigns `cli._DEFAULT_URL` directly, via the autouse `_offline` fixture below,
-rather than touching the environment. Reloading the module would work too, but
-would also reset anything else a test had patched onto it.
-
-`_offline` also pins the URL to a closed local port. Nothing in this file
-should reach a socket at all -- `cli._request` is faked in every test that
-issues a request -- but `_settings` falls back to ~/.agent-bundle/settings.json,
-which on a fleet machine names the production hub, and a mistake here must fail
-as a refused connection rather than as a write to the real docs hub.
-"""
+"""Unit cover for `docs_hub_cli`, in-process, with the transport faked."""
 # protected-access: the module-private helpers ARE the units under test here —
 #   _html_to_text, _multipart, _qs_escape, _base_url, _api_key, _request. The
 #   alternative is to widen the CLI's public surface to suit its test file.
@@ -40,27 +17,21 @@ import pytest
 from docs_hub_cli import _settings, cli
 
 pytestmark = pytest.mark.portable
-_DEAD_URL = "http://127.0.0.1:9"  # Port 9 (discard): nothing listens; see the module docstring.
+# Port 9 (discard): nothing listens. A test that reaches a socket must fail as a
+# refused connection, not write to the production hub that ~/.agent-bundle/settings.json names.
+_DEAD_URL = "http://127.0.0.1:9"
 
 
 @pytest.fixture(autouse=True)
 def _offline(monkeypatch):
+    # cli._DEFAULT_URL is read from the env at import, so setting the env in a test changes nothing.
     monkeypatch.setattr(cli, "_DEFAULT_URL", _DEAD_URL)
-    # conftest.py exports this on database runs; restated so the file stands alone.
     monkeypatch.setenv("DOCS_HUB_API_KEY", "test-api-key")
 
 
 class _Transport:
-    """Stand-in for `cli._request`: records calls, replays queued responses.
-
-    One queued response is reused for every call; several are consumed in
-    order, which is what the multi-request paths need.
-
-    A queued response is either a `(status, body)` pair or a full
-    `(status, body, content_type)` triple. The pair form is completed with
-    the content type the server sends for every HTML document, so only a
-    test that cares about the type -- the Markdown ones -- has to spell one.
-    """
+    """Stand-in for `cli._request`. A response is `(status, body)` or `(status, body,
+    content_type)`; the pair gets the HTML content type."""
 
     _DEFAULT_CONTENT_TYPE = "text/html; charset=utf-8"
 
@@ -84,13 +55,7 @@ class _Transport:
 
 
 class _Stdout:
-    """A stdout with a byte buffer and no `reconfigure`.
-
-    cmd_get writes bytes through `sys.stdout.buffer`, which pytest's own
-    capture does not expose as a readable artefact. Missing `reconfigure` is
-    deliberate: it exercises main()'s except branch for a stream that cannot
-    be reconfigured.
-    """
+    """A stdout with a byte buffer and, deliberately, no `reconfigure` (main()'s except branch)."""
 
     def __init__(self):
         self.buffer = io.BytesIO()
@@ -101,13 +66,10 @@ def _json(obj):
 
 
 def _main(monkeypatch, transport, *argv):
-    """Parse `argv` with the real parser and run the command against `transport`."""
     monkeypatch.setattr(cli, "_request", transport)
     monkeypatch.setattr(sys, "argv", ["docs-hub", *argv])
     return cli.main()
 
-
-# --- the --text-only HTML-to-text pass ---------------------------------
 
 
 def test_text_only_drops_script_and_style_content():
@@ -122,9 +84,7 @@ def test_text_only_drops_head_and_title():
 
 
 def test_text_only_breaks_at_block_tags():
-    # A block tag emits a newline on BOTH its start and its end, so adjacent
-    # blocks are separated by a blank line; runs of three or more collapse to
-    # two. That is the rendered shape --text-only actually produces.
+    # A block tag emits a newline at both start and end; three or more collapse to two.
     html = b"<h1>one</h1><p>two</p><ul><li>three</li><li>four</li></ul>"
     assert cli._html_to_text(html) == "# one\n\ntwo\n\nthree\n\nfour\n"
 
@@ -199,16 +159,14 @@ def test_text_only_of_an_empty_document_is_the_empty_string():
 
 
 def test_text_only_tolerates_an_unbalanced_skip_end_tag():
-    # A stray </script> with no opening tag must not drive _skip_depth
-    # negative, which would swallow the rest of the document.
+    # A stray </script> must not drive _skip_depth negative, which would swallow the rest of the
+    # document.
     assert cli._html_to_text(b"</script><p>still here</p>") == "still here\n"
 
 
 def test_text_only_decodes_invalid_utf8_without_raising():
     assert cli._html_to_text(b"<p>caf\xff</p>") == "caf�\n"
 
-
-# --- the multipart body builder ----------------------------------------
 
 
 def test_multipart_carries_every_field_and_the_file():
@@ -244,8 +202,6 @@ def test_qs_escape_strips_newlines_and_escapes_backslashes():
     assert cli._qs_escape('a\r\nb\\c"d') == 'ab\\\\c\\"d'
 
 
-# --- base URL and API key ----------------------------------------------
-
 
 def test_base_url_strips_a_trailing_slash(monkeypatch):
     monkeypatch.setattr(cli, "_DEFAULT_URL", "https://example.test/")
@@ -265,18 +221,14 @@ def test_api_key_reads_the_environment():
 
 
 def test_api_key_without_a_key_exits_2(monkeypatch, capsys):
-    # `cli.setting` is replaced rather than the env var emptied: an empty env
-    # var falls through to ~/.agent-bundle/settings.json, so on a machine with
-    # the fleet bundle installed the real key would answer and this would pass
-    # for the wrong reason.
+    # Replace `cli.setting` rather than emptying the env var: an empty one falls
+    # through to ~/.agent-bundle/settings.json, whose real key would make this pass wrongly.
     monkeypatch.setattr(cli, "setting", lambda name, default=None: "")
     with pytest.raises(SystemExit) as exc:
         cli._api_key()
     assert exc.value.code == 2
     assert "DOCS_HUB_API_KEY not set" in capsys.readouterr().err
 
-
-# --- the transport ------------------------------------------------------
 
 
 class _Resp:
@@ -324,8 +276,7 @@ def test_request_returns_the_body_of_an_http_error(monkeypatch):
 
 
 def test_request_returns_the_content_type_of_the_response(monkeypatch):
-    # How `get --text-only` learns a document is Markdown: the server states
-    # the format in the header, not in the body.
+    # The server states Markdown in the content-type header, not the body.
     def fake_urlopen(req, timeout=None):
         assert (req.full_url, timeout) == (_DEAD_URL + "/api/doc/a", 30)
         return _Resp(200, b"# md", {"Content-Type": "text/markdown; charset=utf-8"})
@@ -347,8 +298,6 @@ def test_request_exits_1_when_the_connection_fails(monkeypatch, capsys):
     assert "connection to " + _DEAD_URL + " failed" in err
     assert "Connection refused" in err
 
-
-# --- publish ------------------------------------------------------------
 
 
 def _doc(tmp_path, body=b"<h1>x</h1>"):
@@ -383,8 +332,7 @@ def test_publish_sends_empty_strings_for_the_optional_fields(tmp_path, monkeypat
 
 
 def test_publish_reports_a_non_json_error_body(tmp_path, monkeypatch, capsys):
-    # The Cloudflare-502 case: an HTML error page must produce a readable
-    # message, not a JSONDecodeError traceback.
+    # Cloudflare 502: an HTML error page, not JSON.
     tr = _Transport((502, b"<html><body>Bad gateway</body></html>"))
     rc = _main(monkeypatch, tr, "publish", _doc(tmp_path), "--slug", "a",
                "--title", "T", "--from", "analyst")
@@ -417,8 +365,7 @@ def test_publish_reports_a_200_that_is_not_ok(tmp_path, monkeypatch, capsys):
 
 def test_publish_of_a_missing_file_reports_the_path_and_sends_nothing(
         monkeypatch, tmp_path, capsys):
-    # The same one-line shape every other publish failure uses: no traceback,
-    # and nothing is sent, since the read happens before the request.
+    # The file is read before the request, so nothing is sent.
     missing = tmp_path / "nope.html"
     tr = _Transport((200, _json({"ok": True})))
     assert _main(monkeypatch, tr, "publish", str(missing),
@@ -438,9 +385,8 @@ def test_publish_sends_ttl_when_given(tmp_path, monkeypatch):
 
 
 def test_publish_omits_ttl_when_not_given(tmp_path, monkeypatch):
-    # Absent, not blank. The server reads a whitespace-only ttl as no ttl, so
-    # both spellings land the same today; sending nothing keeps "permanent"
-    # stated by the wire format rather than by a parse rule on the far side.
+    # Absent, not blank: the server reads a blank ttl as none today, but absence keeps "permanent"
+    # in the wire format.
     tr = _Transport((200, _json({"ok": True, "slug": "a", "version": 1,
                                  "url": "/d/a"})))
     assert _main(monkeypatch, tr, "publish", _doc(tmp_path), "--slug", "a",
@@ -449,8 +395,7 @@ def test_publish_omits_ttl_when_not_given(tmp_path, monkeypatch):
 
 
 def test_publish_omits_a_whitespace_only_ttl(tmp_path, monkeypatch):
-    # `--ttl "  "` is a fumbled shell quote, not a lifetime. Stating it blank
-    # on the wire would ask the server to parse its way back to "permanent".
+    # `--ttl "  "` is a fumbled shell quote, not a lifetime.
     tr = _Transport((200, _json({"ok": True, "slug": "a", "version": 1,
                                  "url": "/d/a"})))
     assert _main(monkeypatch, tr, "publish", _doc(tmp_path), "--slug", "a",
@@ -481,10 +426,8 @@ def test_publish_output_is_unchanged_without_an_expiry(
 
 def test_publish_warns_when_a_requested_ttl_is_not_confirmed(
         tmp_path, monkeypatch, capsys):
-    # No `expires_at` key at all -- a server predating the ttl field, which
-    # ignored it and stored the document permanently. The publish succeeded,
-    # so this is a warning on stderr and rc 0, not a failure; without it the
-    # operator reads "published" and believes the document will expire.
+    # No `expires_at` key: a server predating ttl stored the document permanently.
+    # The publish succeeded, so warn on stderr with rc 0.
     tr = _Transport((200, _json({"ok": True, "slug": "a/b", "version": 1,
                                  "url": "/d/a/b"})))
     assert _main(monkeypatch, tr, "publish", _doc(tmp_path), "--slug", "a/b",
@@ -497,8 +440,7 @@ def test_publish_warns_when_a_requested_ttl_is_not_confirmed(
 
 def test_publish_does_not_warn_about_an_expiry_nobody_asked_for(
         tmp_path, monkeypatch, capsys):
-    # The same response, no --ttl: a permanent document is what was asked
-    # for, so the missing key says nothing and there is nothing to warn about.
+    # Without --ttl a permanent document is expected: no warning.
     tr = _Transport((200, _json({"ok": True, "slug": "a/b", "version": 1,
                                  "url": "/d/a/b"})))
     assert _main(monkeypatch, tr, "publish", _doc(tmp_path), "--slug", "a/b",
@@ -513,8 +455,8 @@ def test_publish_sends_the_format_when_given(tmp_path, monkeypatch):
                  "--title", "T", "--from", "analyst",
                  "--format", "markdown") == 0
     assert b'name="format"\r\n\r\nmarkdown\r\n' in tr.calls[0][2]
-    # The other direction too: --format html on a .md file has to reach the
-    # wire, since that is the only thing overruling the filename's inference.
+    # --format html on a .md file must reach the wire: it is the only override of the filename's
+    # inference.
     tr = _Transport((200, _json({"ok": True, "slug": "a", "version": 1,
                                  "url": "/d/a", "format": "html"})))
     md = tmp_path / "n.md"
@@ -525,10 +467,8 @@ def test_publish_sends_the_format_when_given(tmp_path, monkeypatch):
 
 
 def test_publish_omits_the_format_when_not_given(tmp_path, monkeypatch):
-    # Absent, not "html". The multipart part already carries the filename, so
-    # the server infers the format from it -- publishing `notes.md` with no
-    # --format is what makes a Markdown document, and sending "html" by
-    # default would silently overrule that.
+    # Absent, not "html": the server infers the format from the filename, and a default "html" would
+    # overrule it.
     tr = _Transport((200, _json({"ok": True, "slug": "a", "version": 1,
                                  "url": "/d/a", "format": "html"})))
     assert _main(monkeypatch, tr, "publish", _doc(tmp_path), "--slug", "a",
@@ -538,9 +478,7 @@ def test_publish_omits_the_format_when_not_given(tmp_path, monkeypatch):
 
 def test_publish_marks_a_markdown_document_in_its_output(
         tmp_path, monkeypatch, capsys):
-    # The server decides the format, so the marker is read back off the
-    # response rather than off the flag: this is the operator's confirmation
-    # that the upload was taken as Markdown.
+    # The marker comes from the response, not the flag: the server decides the format.
     tr = _Transport((200, _json({"ok": True, "slug": "a/b", "version": 1,
                                  "url": "/d/a/b", "format": "markdown"})))
     assert _main(monkeypatch, tr, "publish", _doc(tmp_path), "--slug", "a/b",
@@ -551,8 +489,7 @@ def test_publish_marks_a_markdown_document_in_its_output(
 
 def test_publish_output_is_unmarked_for_html_and_for_an_old_server(
         tmp_path, monkeypatch, capsys):
-    # "html" and no key at all (a server predating the format field) both
-    # mean an HTML document, and neither prints a marker.
+    # "html" and a missing key (a server predating the format field) both mean HTML.
     for payload in ({"ok": True, "slug": "a/b", "version": 1,
                      "url": "/d/a/b", "format": "html"},
                     {"ok": True, "slug": "a/b", "version": 1, "url": "/d/a/b"}):
@@ -573,8 +510,6 @@ def test_publish_marks_markdown_after_the_expiry(tmp_path, monkeypatch, capsys):
         f"published a/b v1 -> {_DEAD_URL}/d/a/b"
         " (expires 2026-09-14T12:00:00+00:00) [markdown]\n")
 
-
-# --- get ----------------------------------------------------------------
 
 
 def test_get_writes_bytes_to_the_output_file(tmp_path, monkeypatch, capsys):
@@ -603,12 +538,7 @@ def test_get_with_a_version_uses_the_versioned_route(monkeypatch):
 
 
 def test_get_text_only_is_gated_on_the_content_type(tmp_path, monkeypatch):
-    """Markdown source is written through untouched; HTML is still stripped.
-
-    --text-only asks for readable text, and Markdown already is that. Running
-    the HTML stripper over it would swallow every `<` construct and drop the
-    punctuation that makes it readable.
-    """
+    """Markdown passes through untouched: the HTML stripper would swallow its `<` constructs."""
     md_out, html_out = tmp_path / "got.md", tmp_path / "got.txt"
     source = b"# Head\n\nBody with <b>tags</b> and  spaces\n"
     tr = _Transport((200, source, "text/markdown; charset=utf-8"))
@@ -635,8 +565,6 @@ def test_get_reports_an_http_error_status(monkeypatch, capsys):
     assert capsys.readouterr().err == "ERROR: HTTP 404\n"
 
 
-# --- list ---------------------------------------------------------------
-
 
 _DOCS = {"docs": [
     {"slug": "a/one", "latest_version": 2, "posted_by": "analyst",
@@ -652,7 +580,6 @@ def test_list_renders_a_row_per_doc(monkeypatch, capsys):
     assert tr.paths == ["/api/list"]
     lines = capsys.readouterr().out.splitlines()
     assert lines[0].split() == ["a/one", "v2", "analyst", "[spec]", "One"]
-    # No tags renders as a literal dash rather than an empty bracket pair.
     assert lines[1].split() == ["a/two", "v1", "builder", "[-]", "Two"]
 
 
@@ -672,7 +599,7 @@ def test_list_combines_both_filters(monkeypatch):
 def test_list_untagged_keeps_only_docs_with_no_tags(monkeypatch, capsys):
     tr = _Transport((200, _json(_DOCS)))
     assert _main(monkeypatch, tr, "list", "--untagged") == 0
-    # Filtered client-side: the query string is unchanged.
+    # Filtered client-side.
     assert tr.paths == ["/api/list"]
     out = capsys.readouterr().out
     assert "a/two" in out and "a/one" not in out
@@ -693,9 +620,7 @@ def test_list_reports_an_http_error_status(monkeypatch, capsys):
 
 
 def test_list_appends_the_expiry_when_present(monkeypatch, capsys):
-    # Three shapes a server can return: an expiry set, an explicit null, and
-    # the key missing entirely (a server older than the ttl feature). Only
-    # the first prints a suffix.
+    # Server shapes: expiry set, explicit null, key missing (a server older than ttl).
     tr = _Transport((200, _json({"docs": [
         {"slug": "a/ttl", "latest_version": 1, "posted_by": "analyst",
          "tags": [], "title": "Ttl", "expires_at": "2026-09-14T12:00:00+00:00"},
@@ -712,8 +637,6 @@ def test_list_appends_the_expiry_when_present(monkeypatch, capsys):
 
 
 def test_list_marks_markdown_docs(monkeypatch, capsys):
-    # The marker sits between the title and the expiry, so a Markdown doc
-    # that also expires shows both, in that order.
     tr = _Transport((200, _json({"docs": [
         {"slug": "a/md", "latest_version": 1, "posted_by": "analyst",
          "tags": [], "title": "Md", "format": "markdown"},
@@ -733,8 +656,6 @@ def test_list_marks_markdown_docs(monkeypatch, capsys):
     assert lines[3].endswith(" Both [markdown] expires 2026-09-14T12:00:00+00:00")
 
 
-# --- versions -----------------------------------------------------------
-
 
 def test_versions_renders_a_row_per_version(monkeypatch, capsys):
     tr = _Transport((200, _json({"versions": [
@@ -750,8 +671,7 @@ def test_versions_renders_a_row_per_version(monkeypatch, capsys):
 
 
 def test_versions_marks_a_markdown_version(monkeypatch, capsys):
-    # Per version, not per slug: a slug republished as Markdown keeps its
-    # older HTML versions, and the list is where that shows.
+    # Per version: a slug republished as Markdown keeps its older HTML versions.
     tr = _Transport((200, _json({"versions": [
         {"version": 2, "created_at": "2026-08-23T00:00:00", "posted_by": "a",
          "byte_size": 44, "format": "markdown"},
@@ -768,8 +688,6 @@ def test_versions_reports_an_http_error_status(monkeypatch, capsys):
     assert _main(monkeypatch, tr, "versions", "gone") == 1
     assert capsys.readouterr().err == "ERROR: HTTP 404\n"
 
-
-# --- tags ---------------------------------------------------------------
 
 
 def test_tags_renders_count_and_tag(monkeypatch, capsys):
@@ -791,8 +709,6 @@ def test_tags_reports_an_http_error_status(monkeypatch, capsys):
     assert _main(monkeypatch, tr, "tags") == 1
     assert capsys.readouterr().err == "ERROR: HTTP 503\n"
 
-
-# --- the parser itself --------------------------------------------------
 
 
 def test_main_requires_a_subcommand(monkeypatch):
@@ -818,13 +734,8 @@ def test_main_rejects_an_unknown_format(monkeypatch, tmp_path):
     assert exc.value.code == 2
 
 
-# --- the vendored settings reader ---------------------------------------
-#
-# _settings.py is vendored byte-identical from the fleet bundle and is part of
-# the wheel, so it is measured with the rest of the package. Each test resets
-# the module-level cache first (monkeypatch restores it afterwards) and points
-# both settings directories at tmp_path, so nothing reads the real ~/.claude
-# or ~/.agent-bundle.
+# Settings tests point both settings directories at tmp_path so nothing reads the real ~/.claude or
+# ~/.agent-bundle.
 
 
 @pytest.fixture

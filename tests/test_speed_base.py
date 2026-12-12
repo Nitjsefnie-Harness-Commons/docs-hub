@@ -1,8 +1,4 @@
-"""Tests for the paired run's base resolution (scripts/ci/speed_base.py).
-
-Every case drives a real git repository and the real script; the measured
-commit is the checkout's HEAD, as it is in the speed job.
-"""
+"""Tests for the paired run's base resolution (scripts/ci/speed_base.py)."""
 # pylint: disable=protected-access  # The budget-raise suite's git fixtures.
 from __future__ import annotations
 
@@ -60,7 +56,6 @@ def _base(tmp_path: Path, sha: str, **event: str) -> str:
 
 def test_a_pull_request_measures_the_base_tip_its_merge_commit_was_built_on(
         tmp_path: Path) -> None:
-    # merge-base(base, PR head) is fork; the checkout measures master + head.
     shas = _history(tmp_path)
     assert _base(tmp_path, shas["merge"], event_name="pull_request", base_sha=shas["master"],
                  head_sha=shas["head"], before_sha=shas["step"]) == shas["master"] + "\n"

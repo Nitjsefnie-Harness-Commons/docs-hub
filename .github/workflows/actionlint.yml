@@ -1,11 +1,7 @@
 name: actionlint
 
-# The gate on the gates. Everything else in .github/workflows is unreviewed
-# code that runs with a repository token, and a mistake in it fails in ways
-# the other gates structurally cannot catch: a workflow with a typo in an
-# `if:` expression does not go red, it silently stops running.
-#
-# Two tools, because they answer different questions:
+# A workflow with a typo in an `if:` expression does not go red, it silently
+# stops running, so no other gate catches it.
 #
 #   actionlint — is this workflow WELL-FORMED? Schema, expression syntax,
 #   context availability, `runs-on` labels, and shellcheck over every `run:`
@@ -16,20 +12,17 @@ name: actionlint
 #   checkout, unpinned action references.
 #
 # Both tools are pinned. actionlint is verified by checksum rather than
-# trusted from the release page, because a linter that runs before every
-# other gate is a supply-chain position worth defending. The pin is the
+# trusted from the release page: it runs before every other gate. The pin is the
 # Nitjsefnie-OSC/actionlint fork, not rhysd/actionlint: queue.1, .2 and .3
 # add the `concurrency` `queue:` key, the `$/` self-repository `uses:` form
 # and the `job.workflow_*` context, which stock 1.7.12 rejects, so the claim
 # workflow's `queue: max` would false-red this gate while passing everywhere
 # else. The `$/` form is used here: zizmor 1.31's self-repository audit asks
-# for it, and ci-gate.yml's callee calls carry it. The rest is fleet
-# forward-compatibility.
+# for it, and ci-gate.yml's callee calls carry it.
 #
 # Suppressions belong at the offending line as a `# zizmor: ignore[rule]`
 # comment WITH a justification, never as a raised --min-severity here: a
-# threshold silences the next finding too, and the next one is the one nobody
-# has thought about yet.
+# threshold silences the next finding too.
 
 on:
   workflow_call:
@@ -65,10 +58,9 @@ jobs:
           cache-dependency-path: requirements-zizmor.txt
 
       - name: Install actionlint
-        # Downloaded and checksum-verified rather than piped from the install
-        # script: piping a remote script into a shell would make this job
-        # trust whatever that URL serves at run time. The timeouts are there
-        # so a hung connection fails in seconds instead of burning the job.
+        # Checksum-verified download, not a piped install script, which would
+        # trust whatever the URL serves at run time. The timeouts make a hung
+        # connection fail in seconds.
         run: |
           tarball="actionlint_${DOCS_HUB_ACTIONLINT_VERSION:-${ACTIONLINT_VERSION}}_linux_amd64.tar.gz"
           curl -fsSL --connect-timeout 10 --max-time 60 \
@@ -90,13 +82,11 @@ jobs:
 
       - name: zizmor
         # Runs even when actionlint is red, so one push reports both gates —
-        # the same pattern lint.yml uses for pylint/pycodestyle. Not when the
-        # install itself failed, which would report a tool bug as a clean
-        # audit.
+        # Not when the install failed, which would report a tool bug as a
+        # clean audit.
         if: ${{ !cancelled() && steps.install_zizmor.outcome == 'success' }}
         env:
-          # Enables the online audits (resolving action refs, checking for
-          # known-vulnerable action versions). Read-only, and this workflow
-          # declares contents: read.
+          # Enables the online audits (action ref resolution, known-vulnerable
+          # versions); read-only under contents: read.
           GH_TOKEN: ${{ github.token }}
         run: zizmor --no-progress .github/workflows/

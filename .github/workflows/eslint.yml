@@ -1,13 +1,10 @@
 name: eslint
 
-# The SPA in public/ is plain browser JavaScript served byte-for-byte with
-# no build step, the invariant CONTRIBUTING.md states and this gate does
-# not change; package.json pins only CI tooling; nothing it installs ships.
-# The gate also lints the JavaScript tests in tests/.
-#
-# No build step is also why the gate matters. There is no bundler or
-# module system to catch a typo'd identifier, so an undeclared variable or
-# a dead assignment reaches the browser as a blank screen.
+# The SPA in public/ is served byte-for-byte with no build step
+# (CONTRIBUTING.md); package.json pins only CI tooling. With no bundler to
+# catch a typo'd identifier, an undeclared variable or dead assignment
+# reaches the browser as a blank screen. The JavaScript tests in tests/ are
+# linted too.
 
 on:
   workflow_call:
@@ -36,12 +33,10 @@ jobs:
           cache: npm
 
       - name: Install the linter
-        # `npm ci`, not `npm install`: it installs the lockfile exactly and
-        # fails if package.json and the lock have drifted apart, so the gate
-        # cannot quietly run a different eslint than the one that was reviewed.
-        # The `test -f` spellings exist so the base-freshness derivation sees
-        # package.json and package-lock.json; an implicit `npm ci` read of
-        # them would vanish from the derived file set that leg is judged on.
+        # `npm ci`, not `npm install`: it fails when package.json and the lock
+        # drift, so the gate cannot run a different eslint than the reviewed one.
+        # The `test -f` lines let the base-freshness derivation see
+        # package.json and package-lock.json, which `npm ci` reads implicitly.
         run: |
           test -f package.json && test -f package-lock.json
           npm ci

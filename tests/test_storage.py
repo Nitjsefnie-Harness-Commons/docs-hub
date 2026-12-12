@@ -16,10 +16,8 @@ def test_invalid_slugs():
 
 
 def test_invalid_slugs_cover_every_traversal_shape():
-    # CodeQL reports blob_path's os.path.join as py/path-injection because it
-    # cannot see through is_valid_slug, which is the sanitizer. These are the
-    # inputs that would make the alert real if that regex ever loosened, so
-    # they are asserted here rather than argued about in a dismissal comment.
+    # CodeQL cannot see that is_valid_slug sanitizes blob_path's os.path.join (py/path-injection);
+    # these inputs would make the alert real if the regex loosened.
     for s in ("../etc/passwd", "a/../../b", "/absolute", "a/./b", "..",
               "a\\..\\b", "a%2f..%2fb", "a\x00b", "~/x", "a//b", " a"):
         assert not storage.is_valid_slug(s), s
@@ -166,9 +164,7 @@ def test_store_blob_writes_the_requested_extension():
 
 
 def test_blob_path_rejects_an_unknown_extension():
-    # Defence in depth beside the slug check: the extension is chosen from the
-    # version's format, so anything outside the two stored formats means a
-    # caller got the mapping wrong.
+    # Defence in depth beside the slug check: the extension comes from the version's format.
     for ext in ("php", "html/../x", "", "HTML"):
         with pytest.raises(ValueError, match="invalid ext"):
             storage.blob_path("a/b", 1, ext=ext)

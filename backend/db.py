@@ -1,13 +1,4 @@
-"""Postgres pools + a tiny dotenv loader.
-
-Two pools, never joined:
-- docs_pool  -> the docs DB (this app's tables)
-- auth_pool  -> the shared authdb DB (read users.config for human login)
-
-Both pools check a connection's liveness before handing it out. Without that,
-a Postgres restart leaves every idle pooled connection dead and the next
-request raises OperationalError instead of reconnecting.
-"""
+"""Postgres pools and a tiny dotenv loader."""
 from __future__ import annotations
 
 import os
@@ -22,8 +13,7 @@ _AUTH: ConnectionPool | None = None
 
 
 def load_dotenv(path: str = ".env") -> None:
-    """Set env vars from a .env file. First '=' splits key/value; quotes are
-    NOT stripped; existing vars are never overwritten; '#' lines skipped."""
+    # Quotes are NOT stripped from values.
     if not os.path.isfile(path):
         return
     with open(path, encoding="utf-8") as f:
@@ -35,6 +25,8 @@ def load_dotenv(path: str = ".env") -> None:
             os.environ.setdefault(k.strip(), v.strip())
 
 
+# check_connection: after a Postgres restart idle pooled connections are dead
+# and would raise OperationalError instead of reconnecting.
 def docs_pool() -> ConnectionPool:
     global _DOCS
     if _DOCS is None:
@@ -60,12 +52,8 @@ def auth_pool() -> ConnectionPool:
 
 
 def close_pools() -> None:
-    """Close both pools and reset the globals so a later call rebuilds them.
-
-    Pool workers are daemon threads (psycopg_pool 3.3.3, _acompat.py:113-123),
-    so do not stall exit themselves; their open connections block dropping the
-    database. Safe to call when no pool was ever opened.
-    """
+    # Pool workers are daemon threads (psycopg_pool 3.3.3, _acompat.py:113-123),
+    # so they do not stall exit; their open connections block dropping the database.
     global _DOCS, _AUTH
     for pool in (_DOCS, _AUTH):
         if pool is not None:
@@ -86,7 +74,6 @@ def auth_conn():
 
 
 def migrate() -> None:
-    """Idempotent schema migrations, applied at startup before schema_check."""
     with docs_conn() as c:
         c.execute(
             "ALTER TABLE docs ADD COLUMN IF NOT EXISTS "
@@ -107,7 +94,6 @@ def migrate() -> None:
 
 
 def schema_check() -> None:
-    """Fail fast at startup if the docs DB or auth DB shape is missing."""
     with docs_conn() as c:
         row = c.execute("SELECT to_regclass('public.doc_versions')").fetchone()
         if row is None or row[0] is None:

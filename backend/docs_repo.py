@@ -1,4 +1,4 @@
-"""Document + version operations against the docs DB and the blob store."""
+"""Document and version operations on the docs DB and blob store."""
 from __future__ import annotations
 
 import logging
@@ -11,32 +11,23 @@ from backend.settings import required
 
 _log = logging.getLogger(__name__)
 
-# The two formats a version may be stored in. `html` is served verbatim;
-# `markdown` is stored verbatim and rendered at serve time (backend/render.py).
+# `markdown` is rendered at serve time (backend/render.py); both are stored verbatim.
 FORMATS = ("html", "markdown")
 
-# A doc is live until its expiry passes; NULL means permanent. Every query
-# that returns or mutates a doc applies this so an expired doc is gone the
-# moment its time passes, whether or not the reaper has run yet.
+# NULL expires_at means permanent. Every query that returns or mutates a doc
+# applies this, so an expired doc is gone before the reaper runs.
 _LIVE: LiteralString = "(d.expires_at IS NULL OR d.expires_at > now())"
-# Its exact complement, so the boundary a reader sees and the boundary a
-# deleter acts on cannot drift apart.
+# The exact complement of _LIVE, so reader and deleter share one boundary.
 _EXPIRED: LiteralString = "(d.expires_at IS NOT NULL AND d.expires_at <= now())"
 
 
 def _slug_lock(c, slug: str) -> None:
-    """Take the per-slug advisory lock for the rest of `c`'s transaction.
-
-    Every writer that touches a slug's blob directory takes it, so a publish
-    writing the version's file (v<n>.html or v<n>.md) can never interleave
-    with a purge or a delete unlinking that slug's version files. The lock is
-    held to commit and released by it.
-    """
+    # Every writer of a slug's blob directory takes this, so a publish never
+    # interleaves with a purge or delete unlinking that slug's files. Held to commit.
     c.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (slug,))
 
 
 def _cleanup_failed_version(slug: str, version: int, ext: str, cause: BaseException) -> None:
-    """Remove regular versions; log and retain nonregular leftovers; propagate lstat errors."""
     root = os.path.realpath(required("STORE_ROOT"))
     path = os.path.normpath(os.path.join(root, slug, f"v{version}.{ext}"))
     if not path.startswith(root + os.sep):
@@ -68,28 +59,18 @@ def _cleanup_failed_version(slug: str, version: int, ext: str, cause: BaseExcept
 def publish(slug: str, title: str, tags: list[str], project: str | None,
             posted_by: str, html: bytes,
             ttl_seconds: int | None = None, fmt: str = "html") -> dict:
-    """Create a new version of `slug` (creating the doc on first publish).
-
-    `html` is the version's raw bytes in whichever format `fmt` names — the
-    parameter keeps its original name so every caller and stored dict key
-    stays put. `fmt` is one of FORMATS and decides the blob's extension
-    (`markdown` stores `v<N>.md`); the bytes are written verbatim either way.
-
-    `ttl_seconds` states the doc's lifetime from now; None makes it
-    permanent. Each publish restates it — the expiry is not sticky. A slug
-    whose previous life has expired is purged first and starts over at v1.
-    If its old files cannot be removed, OSError fails the request, preserving
-    the expired row for retry without writing a new version.
-    Returns {slug, version, doc_id, expires_at, format}."""
+    # `html` holds the raw bytes in whichever format `fmt` names; the name is
+    # kept so callers and stored dict keys stay put. Each publish restates the
+    # expiry (not sticky). An expired slug is purged first and restarts at v1;
+    # if its old files cannot be removed, OSError fails the request and the
+    # expired row stays for retry.
     if not storage.is_valid_slug(slug):
         raise ValueError(f"invalid slug: {slug!r}")
     if fmt not in FORMATS:
         raise ValueError(f"invalid format: {fmt!r}")
     with db.docs_conn() as c:
-        # Serialise against a concurrent purge_expired or delete_docs of the
-        # same slug: without this either one can unlink the version between
-        # this publish writing the version's file (v1.html or v1.md) and
-        # committing the row pointing at it.
+        # Otherwise a concurrent purge_expired or delete_docs could unlink the
+        # file between this publish writing it and committing its row.
         _slug_lock(c, slug)
         stale = c.execute(
             f"DELETE FROM docs d WHERE d.slug=%s AND {_EXPIRED} RETURNING id",
@@ -165,11 +146,8 @@ def _version_row(slug: str, version: int) -> dict | None:
 
 
 def get_version(slug: str, version: int) -> dict | None:
-    """The version's metadata plus its raw bytes under the key "html".
-
-    That key holds the stored blob whatever "format" says — it predates
-    Markdown support and renaming it would ripple through views, api and
-    the CLI for nothing. Paths resolving outside the store raise ValueError."""
+    # The "html" key holds the stored blob whatever "format" says; renaming it
+    # would ripple through views, api and the CLI.
     meta = _version_row(slug, version)
     if meta is None:
         return None
@@ -192,7 +170,6 @@ def get_latest(slug: str) -> dict | None:
 
 
 def is_public(slug: str) -> bool:
-    """True iff the doc exists and is flagged public (anon-readable via /d/)."""
     with db.docs_conn() as c:
         row = c.execute(
             f"SELECT public FROM docs d WHERE d.slug=%s AND {_LIVE}",
@@ -201,9 +178,7 @@ def is_public(slug: str) -> bool:
 
 
 def set_public(slug: str, public: bool) -> bool:
-    """Set the slug's public flag. Returns False if the slug is unknown.
-    The flag lives on the docs row, so re-publishing a version never
-    touches it."""
+    # The flag lives on the docs row, so re-publishing never touches it.
     with db.docs_conn() as c:
         row = c.execute(
             f"UPDATE docs d SET public=%s WHERE d.slug=%s AND {_LIVE} "
@@ -213,7 +188,7 @@ def set_public(slug: str, public: bool) -> bool:
 
 
 def list_docs(project: str | None = None, agent: str | None = None) -> list[dict]:
-    """Newest-updated first. `agent` filters by the poster of the latest version."""
+    # `agent` filters by the poster of the latest version.
     sql = (
         "SELECT d.slug, d.title, d.tags, d.project, d.updated_at, "
         "d.latest_version, v.posted_by, v.byte_size, d.public, d.expires_at, "
@@ -243,12 +218,6 @@ def list_docs(project: str | None = None, agent: str | None = None) -> list[dict
 
 
 def find_docs(filters: dict) -> list[dict]:
-    """Docs matching the AND-combined filter set. Returns
-    [{slug, title, latest_version}], newest-updated first.
-
-    Recognised filter keys (all optional): slug, project, author, tag, q,
-    updated_before, updated_after.
-    """
     sql = (
         "SELECT d.slug, d.title, d.latest_version "
         "FROM docs d JOIN doc_versions v "
@@ -286,21 +255,11 @@ def find_docs(filters: dict) -> list[dict]:
 
 
 def delete_docs(slugs: list[str]) -> tuple[int, list[str]]:
-    """Delete the named docs (versions cascade via the doc_versions FK) and
-    their version files, preserving child slugs' files. Returns (deleted,
-    failed): the count of fully removed docs and the slugs whose file removal
-    raises OSError. Each failure is logged, its row rolls back for retry, and
-    the remaining slugs are processed.
-
-    One transaction per slug, holding the same per-slug advisory lock publish
-    takes, with the blobs going while the lock is still held — otherwise a
-    concurrent publish of the slug could write the version's file (v<n>.html
-    or v<n>.md) that this call is about to remove. The crash story is purge's:
-    a crash between the file unlinks and the commit rolls the row
-    back, leaving a doc row whose blobs are gone, so that slug reads as a
-    broken document until it is re-published
-    or deleted again.
-    """
+    # Returns (deleted, failed); a failed slug's row rolls back for retry.
+    # The blobs go while the per-slug lock is held, or a concurrent publish
+    # could write a file this call is about to remove. A crash between the
+    # unlinks and the commit leaves a row whose blobs are gone: the slug reads
+    # as broken until re-published or deleted again.
     deleted = 0
     failed: list[str] = []
     for slug in slugs:
@@ -325,18 +284,11 @@ def delete_docs(slugs: list[str]) -> tuple[int, list[str]]:
 
 
 def purge_expired() -> int:
-    """Delete every doc whose expiry has passed (versions cascade) and its
-    version files, preserving child slugs' files. Returns the number of docs
-    fully removed. File-removal OSErrors are logged per slug; its row rolls
-    back for the next cycle, and the remaining slugs are processed.
-
-    One transaction per slug, holding the same per-slug advisory lock that
-    publish takes, and the blobs go while the lock is still held: a publish
-    of the same slug either waits and then finds no stale row, or got there
-    first and the re-checked _EXPIRED no longer matches. A crash between
-    the file unlinks and the commit rolls the row back, but that row is expired,
-    `_LIVE` hides it from every reader, and the next purge deletes it again.
-    """
+    # One transaction per slug under the publish lock, blobs removed while it
+    # is held: a publish of the same slug either waits and finds no stale row,
+    # or won and the re-checked _EXPIRED no longer matches. A crash before the
+    # commit rolls the row back, but it is expired, so _LIVE hides it and the
+    # next purge deletes it again. A failed slug's row stays for the next cycle.
     with db.docs_conn() as c:
         slugs = [r[0] for r in
                  c.execute(f"SELECT d.slug FROM docs d WHERE {_EXPIRED}"
@@ -365,7 +317,6 @@ def purge_expired() -> int:
 
 
 def list_versions(slug: str) -> list[dict]:
-    """Version history for a slug, newest first."""
     with db.docs_conn() as c:
         rows = c.execute(
             "SELECT v.version, v.posted_by, v.created_at, v.byte_size, "
@@ -382,9 +333,6 @@ def list_versions(slug: str) -> list[dict]:
 
 
 def list_tags(project: str | None = None) -> list[dict]:
-    """Every distinct tag in use with its usage count, most-used first.
-    Lets agents pick from already-established tags rather than inventing
-    new ones. `project` scopes to one project's docs."""
     sql = "SELECT unnest(d.tags) AS tag, COUNT(*) AS n FROM docs d"
     clauses: list[LiteralString] = [_LIVE]
     params: list = []

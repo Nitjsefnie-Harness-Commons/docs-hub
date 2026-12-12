@@ -74,8 +74,6 @@ def document(kilobytes: int, seed: int) -> bytes:
 
 
 class Service:
-    """One keep-alive connection to the server under measurement."""
-
     def __init__(self, port: int) -> None:
         self.connection = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
 
@@ -110,7 +108,6 @@ def valgrind_argv(out_prefix: str, binary: str) -> list[str]:
 
 
 def valgrind_refusal(binary: str) -> str | None:
-    """Why no counted run can start, or None when the binary is there."""
     if shutil.which(binary) is not None:
         return None
     return f"no valgrind binary at {binary}: install it or pass --valgrind PATH"
@@ -118,7 +115,6 @@ def valgrind_refusal(binary: str) -> str | None:
 
 def cli(argv: tuple[str, ...], under_valgrind: bool, prefix: str,
         env: dict[str, str], binary: str, tree: Path) -> None:
-    """Run one CLI call as its own subprocess, under valgrind when counted."""
     command = ([*valgrind_argv(prefix, binary), sys.executable] if under_valgrind
                else [sys.executable])
     child = subprocess.Popen(  # pylint: disable=consider-using-with
@@ -134,7 +130,6 @@ def cli(argv: tuple[str, ...], under_valgrind: bool, prefix: str,
 
 def execute(name: str, port: int, scratch: Path, under_valgrind: bool,
             env: dict[str, str], binary: str, tree: Path) -> None:
-    """One workload's request sequence: the state it reads, then its calls."""
     services = [Service(port) for _ in range(CLIENTS)]
     small, large = document(24, 1), document(256, 2)
     slugs = [f"speed/doc-{n}" for n in range(SLUGS)]
@@ -185,7 +180,6 @@ def execute(name: str, port: int, scratch: Path, under_valgrind: bool,
 
 
 def read_count(path: Path) -> int:
-    """The Ir total from a cachegrind out file's trailing summary line."""
     for line in reversed(path.read_text(encoding="utf-8").splitlines()):
         if line.startswith("summary:"):
             return int(line.split()[1])
@@ -193,7 +187,6 @@ def read_count(path: Path) -> int:
 
 
 def serve(port: int, server: subprocess.Popen) -> None:
-    """Wait until the server accepts; refuse one that exits at startup."""
     for _ in range(READY_TICKS):
         if server.poll() is not None:
             raise RuntimeError(f"the server exited {server.returncode} at startup")
@@ -205,7 +198,6 @@ def serve(port: int, server: subprocess.Popen) -> None:
 
 
 def reset(tree: Path, database: str) -> None:
-    """Lay the schema down again, so a workload always starts from nothing."""
     for command in (["dropdb", "--if-exists", database], ["createdb", database],
                     ["psql", "-q", "-v", "ON_ERROR_STOP=1", "-d", database,
                      "-f", str(tree / "backend/schema.sql"), "-c", USERS,
@@ -214,7 +206,6 @@ def reset(tree: Path, database: str) -> None:
 
 
 def workload_env(port: int, database: str, store: Path) -> dict[str, str]:
-    """The env every measured child runs with, server and CLI alike."""
     values = {"DOCS_HUB_DATABASE_URL_DOCS": f"postgresql:///{database}",
               "DOCS_HUB_DATABASE_URL_AUTH": f"postgresql:///{database}",
               "DOCS_HUB_STORE_ROOT": str(store), "DOCS_HUB_SESSION_SECRET": "speed-secret",
@@ -225,8 +216,8 @@ def workload_env(port: int, database: str, store: Path) -> dict[str, str]:
 
 def counted(database: str, name: str, scratch: Path, tree: Path,
             binary: str = "valgrind") -> int:
-    """One workload's count on its own fresh server and database (measure()
-    resets first), so the count reproduces standalone; `tree` is the code run."""
+    # A fresh server per workload (measure() resets the database first) so a count reproduces
+    # standalone.
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -251,7 +242,7 @@ def counted(database: str, name: str, scratch: Path, tree: Path,
 
 def workload(database: str, names: tuple[str, ...] = WORKLOADS,
              binary: str = "valgrind") -> dict[str, int]:
-    """Count the named workloads; the database must already hold the schema."""
+    # The database must already hold the schema.
     counts: dict[str, int] = {}
     with tempfile.TemporaryDirectory() as scratch:
         for name in names:
@@ -260,7 +251,7 @@ def workload(database: str, names: tuple[str, ...] = WORKLOADS,
 
 
 def wall_times(database: str, tree: Path) -> dict[str, float]:
-    """Each workload once, native — the only signal for off-CPU latency."""
+    # Native, not valgrind: the only signal for off-CPU latency.
     with tempfile.TemporaryDirectory() as scratch:
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
@@ -288,8 +279,6 @@ def wall_times(database: str, tree: Path) -> dict[str, float]:
 
 def measure(database: str, out: Path, base_sha: str | None, tree: Path,
             binary: str = "valgrind") -> int:
-    """Count every workload of `tree`'s code on a fresh database, time it
-    natively, write the file."""
     counts = {}
     with tempfile.TemporaryDirectory() as scratch:
         for name in WORKLOADS:
@@ -320,7 +309,6 @@ def render_toolchain(result: dict) -> list[str]:
 
 
 def render_check(budget: dict, result: dict) -> str:
-    """The gate table, then the toolchain block."""
     tolerance = f'{budget["tolerance_pct"]:g}%'
     chain = "mismatch" if result["toolchain_diff"] else "match"
     reference = "base" if "base_sha" in result else "budget"

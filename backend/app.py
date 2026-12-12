@@ -1,4 +1,4 @@
-"""FastAPI entrypoint for docs-hub."""
+"""FastAPI entrypoint."""
 from __future__ import annotations
 
 import asyncio
@@ -13,10 +13,9 @@ from backend import api, db, login, privacy, reaper, session, views
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 db.load_dotenv(str(_REPO_ROOT / ".env"))
-# Without this the root logger's WARNING default swallows the reaper's INFO
-# line, so a purge leaves no trace in the journal. Bare on purpose: basicConfig
-# is a no-op once the root logger has handlers, so a uvicorn or test harness
-# that configured logging first keeps its own configuration.
+# Without this the root WARNING default swallows the reaper's INFO line. Bare
+# on purpose: basicConfig is a no-op once the root logger has handlers, so a
+# uvicorn or test harness keeps its own configuration.
 logging.basicConfig(level=logging.INFO)
 
 
@@ -24,16 +23,14 @@ logging.basicConfig(level=logging.INFO)
 async def lifespan(_app: FastAPI):
     purge_task: asyncio.Task | None = None
     try:
-        # Inside the try: schema_check() raises on a stale deployment, and
-        # that unwind still has to close the pools it just opened.
+        # Inside the try: a schema_check() failure must still close the pools.
         db.migrate()
         db.schema_check()
         purge_task = reaper.start()
         yield
     finally:
-        # Startup can fail before the task exists -- a rejected
-        # DOCS_HUB_PURGE_INTERVAL_SECONDS, or a failed schema check -- and the pools
-        # still have to be closed.
+        # Startup can fail before the task exists (bad
+        # DOCS_HUB_PURGE_INTERVAL_SECONDS, failed schema check).
         if purge_task is not None:
             purge_task.cancel()
             with suppress(asyncio.CancelledError):

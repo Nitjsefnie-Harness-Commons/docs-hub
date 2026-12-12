@@ -12,7 +12,6 @@ from backend.app import app
 
 def test_concurrent_pruning_preserves_every_recorded_failure(
         monkeypatch: pytest.MonkeyPatch) -> None:
-    # Control the helper interleaving directly, without database/password work.
     # pylint: disable=protected-access
     snapshot_ready = Event()
     resume_pruning = Event()
@@ -30,7 +29,7 @@ def test_concurrent_pruning_preserves_every_recorded_failure(
 
     class NotifyingLock:
         def __enter__(self) -> None:
-            # Wake a lock-owning pruner before this recorder waits for it.
+            # Wake a pruner that holds the lock before waiting for it.
             if snapshot_ready.is_set() and mutex.locked():
                 resume_pruning.set()
             mutex.acquire()
@@ -49,8 +48,8 @@ def test_concurrent_pruning_preserves_every_recorded_failure(
 
     def record_and_prune() -> int:
         login._record_failure(ip)
-        # Without synchronization, release pruning only AFTER appending so its
-        # stale snapshot deterministically overwrites this completed record.
+        # Release the pruner only after appending, so its stale snapshot overwrites this record
+        # unless the code locks.
         resume_pruning.set()
         assert pruning_done.wait(5), "pruner never finished"
         start_hammering.wait(timeout=5)

@@ -13,8 +13,7 @@ _CALLEES = ("tests", "lint", "types", "eslint", "audit", "actionlint", "codeql",
 # base-freshness stays last: _LEGS[:-1] are the legs with no designed skip.
 _LEGS = (*_CALLEES, "report", "conflict-markers", "base-freshness")
 _SCHEDULED = {"codeql", "secrets"}
-# The size-ratchet and dependency-audit install blocks keep their own
-# pull_request and push triggers.
+# The size-ratchet and dependency-audit install blocks keep their own triggers.
 _STANDALONE = "size-baseline"
 _DROPPED_IN = (_STANDALONE, "audit")
 _SIZE_BASELINE_GROUP = (
@@ -68,9 +67,7 @@ def test_ci_gate_calls_all_ten_gates_with_minimal_permissions() -> None:
     assert set(jobs) == {*_LEGS, "aggregate"}
     for name in _CALLEES:
         job = jobs[name]
-        # The wiring under test is that the callee resolves within this
-        # repository; the local-reference prefix's spelling (./ or $/) is
-        # not the pin, so a migration of it need not touch this test.
+        # The prefix spelling (./ or $/) is deliberately not pinned.
         prefix, slash, remainder = job["uses"].partition("/")
         assert slash and prefix in ("$", ".")
         assert remainder == f".github/workflows/{name}.yml"
@@ -252,8 +249,7 @@ def test_fold_honours_the_legacy_name_when_the_prefixed_one_is_unset(
     env["LEG_TESTS"] = "failure"
     result = _run_script(tmp_path, _fold_step()["run"], env)
     assert result.returncode == 1, result.stdout + result.stderr
-    # Naming the leg with its legacy-carried result is the discriminator:
-    # with the fallback dropped the same leg is reported as missing instead.
+    # Without the fallback the same leg would be reported as missing.
     assert "tests: failure" in result.stdout + result.stderr
 
 

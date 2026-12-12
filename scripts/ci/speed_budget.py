@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""The speed gate's budget: schema, toolchain identity, check/tighten/rebaseline.
-
-`rebaseline` may raise a count; the gate semantics are on `check`.
-"""
+"""The speed gate's budget: schema, toolchain identity, check/tighten/rebaseline."""
 from __future__ import annotations
 
 import hashlib
@@ -20,9 +17,8 @@ import budget_chain  # noqa: E402  pylint: disable=wrong-import-position
 ARTIFACT = Path(__file__).resolve().parents[2] / ".github" / "speed-budget.json"
 COUNTER = "cachegrind-ir"
 SCHEMA_VERSION = 1
-# A first seed's tolerance (no budget yet).
 DEFAULT_TOLERANCE_PCT = 1.0
-# Share of tolerance_pct a drop must exceed to tighten; spread under it commits nothing.
+# Spread under this share of tolerance_pct commits nothing.
 TIGHTEN_MARGIN_SHARE = 0.5
 TOOLCHAIN_FIELDS = ("python", "valgrind", "image", "lock_sha256")
 
@@ -32,7 +28,6 @@ class BudgetError(ValueError):
 
 
 def validate(document: object) -> None:
-    """Refuse every shape the gate cannot judge."""
     if not isinstance(document, dict):
         raise BudgetError("the budget is not a JSON object")
     fields = {"schema_version", "counter", "tolerance_pct", "toolchain",
@@ -74,12 +69,10 @@ def validate(document: object) -> None:
 
 
 def load(path: Path) -> dict:
-    """Read and validate the budget document at `path`."""
     return _load_json(path, validate)
 
 
 def load_measurement(path: Path) -> dict:
-    """Read one measurement file."""
     return _load_json(path, _validate_measurement)
 
 
@@ -105,7 +98,7 @@ def _validate_chain_values(chain: dict) -> None:
 
 
 def write_document(path: Path, budget: dict) -> None:
-    """Replace the budget file in one rename, keeping its mode."""
+    # One rename, so a reader never sees a half-written budget.
     payload = json.dumps(budget, indent=2, sort_keys=True) + "\n"
     temp = path.with_name(f".{path.name}.tmp")
     temp.write_text(payload, encoding="utf-8")
@@ -125,7 +118,7 @@ def _load_json(path: Path, judge: Callable[[object], None]) -> dict:
 
 
 def toolchain(lock: Path, binary: str = "valgrind") -> dict[str, str | None]:
-    """A count's inputs other than code."""
+    # A count's inputs other than code.
     version = subprocess.run([binary, "--version"], check=True,
                              capture_output=True, text=True).stdout.strip()
     return {"python": sys.version.splitlines()[0],
@@ -135,7 +128,6 @@ def toolchain(lock: Path, binary: str = "valgrind") -> dict[str, str | None]:
 
 
 def toolchain_diff(recorded: object, measured: object) -> dict[str, tuple]:
-    """Every field the two toolchains differ on; a null differs too."""
     recorded = recorded or {}
     measured = measured or {}
     return {field: (recorded.get(field), measured.get(field))
@@ -144,10 +136,7 @@ def toolchain_diff(recorded: object, measured: object) -> dict[str, tuple]:
 
 
 def check(document: dict, measurement: dict) -> dict:
-    """Compare one measurement against the budget; the caller renders, exits.
-
-    `failed` is the gate: a toolchain difference compares nothing, a
-    workload missing on either side fails, and so does one over budget."""
+    """`failed` is the gate: a toolchain difference compares nothing."""
     diff = toolchain_diff(document.get("toolchain"),
                           measurement.get("toolchain"))
     counts = measurement.get("counts") or {}
@@ -176,8 +165,6 @@ def check(document: dict, measurement: dict) -> dict:
 
 
 def tighten(document: dict, measurement: dict) -> dict[str, int] | None:
-    """Workloads with each drop past the margin lowered; None on a toolchain
-    mismatch, a failed check, or no such drop."""
     if toolchain_diff(document.get("toolchain"),
                       measurement.get("toolchain")):
         return None
@@ -192,9 +179,7 @@ def tighten(document: dict, measurement: dict) -> dict[str, int] | None:
 
 def rebaseline(document: dict | None, measurement: dict,
                names: tuple[str, ...]) -> dict:
-    """Carry the whole budget from one measurement; a reviewed commit lands
-    it. Unlike `tighten` this may raise a recorded count; `names` is the
-    set the runner measures."""
+    """Unlike `tighten`, this may raise a recorded count."""
     counts = measurement.get("counts") or {}
     if missing := [name for name in names if name not in counts]:
         raise BudgetError(f"the measurement lacks {', '.join(missing)}")
@@ -213,7 +198,6 @@ def _endpoint(leaves: dict, name: str) -> str:
 
 
 def declarations(document: dict | None, rebaselined: dict) -> list[str]:
-    """The `Budget-Raise:` lines for each changed toolchain leaf and raised count."""
     if document is None:
         return []
     old, new = document["toolchain"], rebaselined["toolchain"]

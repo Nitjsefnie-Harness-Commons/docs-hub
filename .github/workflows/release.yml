@@ -1,14 +1,10 @@
 name: release
 
-# Publishes the `docs-hub-cli` wheel a consumer installs. The checksum file is
-# not optional decoration: the fleet setup bundle fetches the newest release
-# and has no other way to prove it got the artifact this workflow built, so
-# SHA256SUMS ships beside the wheel and the installer verifies against it
-# before installing.
+# SHA256SUMS ships beside the wheel because the fleet setup bundle fetches the
+# newest release and has no other way to verify the artifact before installing.
 #
-# Only the CLIENT ships. pyproject.toml lists `packages = ["docs_hub_cli"]`
-# explicitly, so the server in backend/ — its schema, its session secret
-# handling — is not in the wheel even though it lives in the same repository.
+# Only the CLIENT ships: pyproject.toml lists `packages = ["docs_hub_cli"]`,
+# so backend/ (schema, session secret handling) is not in the wheel.
 
 on:
   push:
@@ -32,9 +28,8 @@ jobs:
   images:
     # Single source of the Postgres service images: the one-line Dockerfiles
     # under docker/postgres/<major>/, updated by Dependabot's docker
-    # ecosystem. The run step names both paths literally so the
-    # freshness leg watches them, and the outputs are the only place
-    # the jobs below get an image from.
+    # ecosystem. The run step names both paths literally so the freshness
+    # leg watches them.
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -68,12 +63,11 @@ jobs:
     permissions:
       contents: read
 
-    # The suite below needs a real database: tests/conftest.py drops and
-    # recreates `docs_test` from backend/schema.sql for every test not marked
-    # `portable`. Publishing without running it would mean
-    # shipping a client whose end-to-end agreement with the server was never
-    # checked on this commit, so the release job carries the same Postgres the
-    # tests job does, on the version the deployment runs.
+    # tests/conftest.py drops and recreates `docs_test` from
+    # backend/schema.sql for every test not marked `portable`. Publishing
+    # without the suite would ship a client never checked end to end against
+    # the server on this commit, so this job carries the tests job's Postgres,
+    # on the deployed version.
     services:
       postgres:
         # The same digest-pinned Dockerfile the tests workflow's 17 leg reads;
@@ -91,8 +85,8 @@ jobs:
 
     env:
       # conftest.py connects with `postgresql:///docs_test` and shells out to
-      # dropdb/createdb/psql. Both routes are libpq, so these four variables
-      # point the whole suite at the service container.
+      # dropdb/createdb/psql; both are libpq, so these point the suite at the
+      # service container.
       PGHOST: localhost
       PGPORT: "5432"
       PGUSER: postgres
@@ -101,8 +95,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Nothing in this job pushes. Leaving the token in
-          # .git/config lets any later step reuse it.
+          # Nothing here pushes; the token must not stay in .git/config.
           persist-credentials: false
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -111,9 +104,8 @@ jobs:
 
       - name: Install the Postgres client
         id: apt
-        # The suite calls dropdb/createdb/psql directly. The runner image ships
-        # a client, but which major version it carries is an image detail that
-        # can change, so installing it makes the dependency explicit.
+        # The runner image's client major version can change, so install it
+        # explicitly.
         timeout-minutes: 5
         run: |
           EVIDENCE="$RUNNER_TEMP/apt-evidence"
@@ -129,19 +121,19 @@ jobs:
           path: ${{ steps.apt.outputs.evidence }}
 
       - name: Install the build backend and the server's dependencies
-        # requirements.txt is the SERVER's: the suite boots the FastAPI app on
-        # a local port and drives the CLI against it. The client itself
-        # declares no dependencies, which is the property the wheel ships.
+        # requirements.txt is the SERVER's: the suite boots the FastAPI app
+        # locally and drives the CLI against it. The client declares no
+        # dependencies.
         run: |
           pip install --require-hashes -r requirements-build.txt
           python -m pip install --require-hashes --only-binary=:all: --retries 8 --timeout 60 -r requirements.txt
 
       - name: Install the package itself
-        # For the suite, not for the build: the moment the client gains a
-        # runtime dependency, an uninstalled package dies at import — taking
-        # the release with it, before anything is built.
+        # For the suite, not the build: once the client gains a runtime
+        # dependency, an uninstalled package dies at import and takes the
+        # release with it.
         # --no-build-isolation keeps the backend from requirements-build.txt;
-        # an isolated install would download an unverified backend.
+        # an isolated install would download an unverified one.
         run: pip install . --no-build-isolation
 
       - name: Run the suite before publishing anything
@@ -150,16 +142,13 @@ jobs:
         run: python -m pytest -q -ra
 
       - name: Build the wheel
-        # --no-isolation uses the hash-installed backend instead of downloading
-        # an unverified build environment.
+        # --no-isolation uses the hash-installed backend, not an unverified download.
         run: python -m build --wheel --no-isolation
 
       - name: Prove the wheel is the client and nothing else
-        # `packages = ["docs_hub_cli"]` in pyproject.toml exists to keep the
-        # server out of a client wheel. Nothing else checks that: switch it to
-        # auto-discovery and the build still succeeds, publishing backend/ --
-        # its schema and its credential handling -- to anyone who pip installs
-        # the CLI. Assert the property here, where it is about to be shipped.
+        # `packages = ["docs_hub_cli"]` keeps the server out of the wheel.
+        # Nothing else checks it: with auto-discovery the build still
+        # succeeds and publishes backend/ (schema, credential handling).
         run: |
           python3 - <<'EOF'
           import sys, zipfile, glob
@@ -224,8 +213,8 @@ jobs:
 
     permissions:
       contents: write
-      # Both for the provenance attestation: a Sigstore certificate is
-      # issued against the job's OIDC token.
+      # Both for the provenance attestation (a Sigstore certificate issued
+      # against the job's OIDC token).
       id-token: write
       attestations: write
 
@@ -258,15 +247,13 @@ jobs:
           GH_REPO: ${{ github.repository }}
           DOCS_HUB_TAG: ${{ steps.tag.outputs.tag }}
           DOCS_HUB_REPLACE: ${{ inputs.replace }}
-        # Every refusal fires here, before the attestation below records a
-        # wheel this run would then not publish.
-        #
-        # A release with assets is refused unless `replace` is set: assets
-        # once published are what consumers already verified. A published
-        # immutable release takes no new or replaced asset and its tag can
-        # never be reused, so it is refused outright. `gh release create`
-        # drafts, uploads, then publishes, so an interrupted create leaves a
-        # draft, which gets its assets and is then published.
+        # Every refusal fires here, before the attestation records a wheel
+        # this run would not publish.
+        # Published assets are what consumers already verified, hence
+        # `replace`. A published immutable release takes no new or replaced
+        # asset and its tag is never reusable. An interrupted
+        # `gh release create` leaves a draft, which gets its assets and is
+        # then published.
         run: |
           error="$RUNNER_TEMP/release-view.err"
           if ! found="$(gh release view "$DOCS_HUB_TAG" \
@@ -312,10 +299,7 @@ jobs:
           DOCS_HUB_TAG: ${{ steps.tag.outputs.tag }}
           DOCS_HUB_ACTION: ${{ steps.plan.outputs.action }}
           DOCS_HUB_DRAFT: ${{ steps.plan.outputs.draft }}
-        # `gh`, not a third-party action: it is preinstalled and maintained
-        # by GitHub, and this job holds contents: write. The one action
-        # here besides the artifact download is GitHub's own attester,
-        # pinned to a commit.
+        # `gh`, not a third-party action, since this job holds contents: write.
         run: |
           case "$DOCS_HUB_ACTION" in
             create)

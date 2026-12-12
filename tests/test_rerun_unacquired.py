@@ -1,5 +1,4 @@
-"""scripts/ci/rerun_unacquired.py over jobs shaped like the attempt-jobs API's,
-and the rerun-unacquired workflow step that acts on its verdict."""
+"""scripts/ci/rerun_unacquired.py and the rerun-unacquired workflow step that acts on it."""
 from __future__ import annotations
 
 import json
