@@ -35,7 +35,6 @@ def _set_public(c, slug, public, headers):
 
 
 def _anon_public_doc(slug="pub/notice", body=b"<h1>pub</h1>"):
-    """Publish + public `slug`, then fetch it with no credentials at all."""
     c = _client()
     assert _publish(c, slug, body=body).status_code == 200
     assert _set_public(c, slug, True, KEY).status_code == 200
@@ -43,10 +42,7 @@ def _anon_public_doc(slug="pub/notice", body=b"<h1>pub</h1>"):
 
 
 def _assert_notice_absent_everywhere():
-    """Unconfigured shape: /privacy 404s and no link renders anywhere.
-
-    The three surfaces are asserted together because the page and every
-    link site must agree: one availability check drives them all."""
+    # One availability check drives the page and every link site, so they must agree.
     r = _client().get("/privacy")
     assert r.status_code == 404
     login = _client().get("/login")
@@ -64,8 +60,7 @@ def _login_form(content: bytes) -> bytes:
 
 
 def test_privacy_page_serves_the_operator_markdown(tmp_path, monkeypatch):
-    """Configured: /privacy renders the file; raw HTML in it is escaped, not
-    executed, and the page is sandboxed without scripts."""
+    """Raw HTML in the notice is escaped, and the page is sandboxed without scripts."""
     monkeypatch.setenv(ENV, _notice_file(
         tmp_path,
         "# Notice fixture\n\nReach the fixture desk at "
@@ -104,12 +99,10 @@ def test_absent_when_path_is_a_directory(tmp_path, monkeypatch):
 
 
 def test_absent_when_path_is_a_fifo(tmp_path, monkeypatch):
-    """A fifo reads as unconfigured: not a regular file."""
     path = tmp_path / "notice.fifo"
     os.mkfifo(path)
     monkeypatch.setenv(ENV, str(path))
-    # O_RDWR so this open cannot block; the held writer turns a dropped
-    # regular-file check into a hang instead of a blocked open.
+    # O_RDWR so this open cannot block; the held writer makes a dropped regular-file check hang.
     writer = os.open(path, os.O_RDWR)
     os.write(writer, b"x")
     try:
@@ -126,7 +119,6 @@ def test_sign_in_form_links_the_notice(tmp_path, monkeypatch):
 
 
 def test_invalid_credentials_response_links_the_notice(tmp_path, monkeypatch):
-    """The 401 body's form carries the link too."""
     monkeypatch.setenv(ENV, _notice_file(tmp_path, "# Notice fixture\n"))
     r = _client().post("/login", data={"user_id": "1", "password": "fixture-not-it"})
     assert r.status_code == 401
@@ -134,8 +126,7 @@ def test_invalid_credentials_response_links_the_notice(tmp_path, monkeypatch):
 
 
 def test_anonymous_public_html_doc_gains_the_link_before_its_last_body_close(tmp_path, monkeypatch):
-    """The link lands before the FINAL </body> (the fixture's first `</body>`
-    is literal text inside the document) and appears exactly once."""
+    # The fixture's first `</body>` is literal text inside the document.
     monkeypatch.setenv(ENV, _notice_file(tmp_path, "# Notice fixture\n"))
     body = b"<html><body><h1>pub</h1><p>about the </body> tag</p></body></html>"
     r = _anon_public_doc(slug="pub/lastclose", body=body)
@@ -152,8 +143,6 @@ def test_link_injection_reads_a_uppercase_body_close(tmp_path, monkeypatch):
 
 
 def test_link_is_appended_when_the_document_has_no_body_close(tmp_path, monkeypatch):
-    """Fragment HTML (no closing body tag) gets the link appended after the
-    document's own bytes."""
     monkeypatch.setenv(ENV, _notice_file(tmp_path, "# Notice fixture\n"))
     r = _anon_public_doc(slug="pub/frag", body=b"<h1>fragment</h1>")
     assert r.status_code == 200
@@ -161,8 +150,6 @@ def test_link_is_appended_when_the_document_has_no_body_close(tmp_path, monkeypa
 
 
 def test_anonymous_public_markdown_doc_renders_with_the_link(tmp_path, monkeypatch):
-    """The Markdown render path gets the same injection: the link sits after
-    the rendered article, before the page's own closing body tag."""
     monkeypatch.setenv(ENV, _notice_file(tmp_path, "# Notice fixture\n"))
     c = _client()
     assert c.post("/api/publish",
@@ -177,7 +164,6 @@ def test_anonymous_public_markdown_doc_renders_with_the_link(tmp_path, monkeypat
 
 
 def test_the_injected_link_opens_the_page(tmp_path, monkeypatch):
-    """Span: the injected anchor is the ONLY one, and it opens the page."""
     monkeypatch.setenv(ENV, _notice_file(tmp_path, "# Notice fixture\n"))
     r = _anon_public_doc(slug="pub/walk")
     assert r.status_code == 200
@@ -214,8 +200,7 @@ def test_keyed_reader_gets_the_document_verbatim(tmp_path, monkeypatch):
 
 
 def test_anonymous_public_v_tail_slug_gets_the_injected_link(tmp_path, monkeypatch):
-    """A public `a/vx` is a latest slug for the anonymous reader: rendered
-    with the injected notice, exactly as on any anonymous public read."""
+    # `a/vx` is a latest slug, not a version path.
     monkeypatch.setenv(ENV, _notice_file(tmp_path, "# Notice fixture\n"))
     r = _anon_public_doc(slug="a/vx", body=b"<html><body><h1>vt</h1></body></html>")
     assert r.status_code == 200
@@ -233,8 +218,7 @@ def test_signed_in_reader_gets_the_document_verbatim(tmp_path, monkeypatch):
 
 
 def test_privacy_subpaths_stay_gated_even_when_configured(tmp_path, monkeypatch):
-    """The public-path entry is exact: /privacy/ and /privacy/x must not
-    inherit /privacy's exemption."""
+    """/privacy/ and /privacy/x must not inherit /privacy's public-path exemption."""
     monkeypatch.setenv(ENV, _notice_file(tmp_path, "# Notice fixture\n"))
     anon = _client()
     for path in ("/privacy/", "/privacy/x"):
@@ -254,8 +238,6 @@ def test_version_route_stays_gated_while_the_notice_is_configured(tmp_path, monk
 
 
 def test_private_docs_and_the_toggle_stay_protected_while_configured(tmp_path, monkeypatch):
-    """Visibility negative: the notice widens nothing else — an anonymous
-    visitor still cannot flip a doc public or read a private one."""
     monkeypatch.setenv(ENV, _notice_file(tmp_path, "# Notice fixture\n"))
     c = _client()
     assert _publish(c, "pub/gate").status_code == 200

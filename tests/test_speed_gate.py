@@ -40,8 +40,7 @@ TOOLCHAIN = {"python": "3.15.1 (main, Oct 21 2026, 14:53:25) [GCC 13.3.0]",
              "image": "python:3.15.1-slim-trixie@sha256:" + "53" * 32,
              "lock_sha256": "ab" * 32}
 
-# Differs from TOOLCHAIN in one field, so a mutant that carries either
-# side's toolchain over the other cannot pass as a copy.
+# Differs from TOOLCHAIN in one field, so a mutant copying either side's toolchain fails.
 MEASURED_CHAIN = {**TOOLCHAIN, "lock_sha256": "cd" * 32}
 
 
@@ -252,8 +251,7 @@ def test_tighten_follows_every_drop_at_zero_tolerance(policy: ModuleType) -> Non
 
 
 def test_tighten_never_raises(policy: ModuleType) -> None:
-    # service.publish measured over budget (within tolerance): tighten must
-    # leave it at 1000 while following service.list down to 1600.
+    # Over budget but within tolerance: publish stays at 1000 while list follows down.
     result = policy.tighten(_budget(), _measurement({"service.publish": 1100,
                                                      "service.list": 1600}))
     assert result == {"service.publish": 1000, "service.list": 1600}
@@ -292,10 +290,8 @@ def test_tighten_writes_the_budget_only_when_something_fell(
         {"service.publish": 750, "service.list": 2000})), encoding="utf-8")
     assert speed.main(["tighten", "--measurements", str(measurement), "--budget", str(budget)]) == 0
     assert budget.read_bytes() == before
-    # A toolchain difference blocks the write even when counts fell: the
-    # budget's recorded side survives the mismatch byte for byte. The count
-    # falls past the margin of the budget half one already tightened (800),
-    # so a mutant that tightens past the mismatch changes these bytes.
+    # A toolchain difference blocks the write even when counts fell past the margin of the
+    # already tightened half (800), so a mutant tightening past the mismatch changes the bytes.
     measurement.write_text(json.dumps(_measurement(
         {"service.publish": 600, "service.list": 2500}, MEASURED_CHAIN)),
         encoding="utf-8")
@@ -345,8 +341,7 @@ def test_measure_writes_counts_toolchain_wall_and_base_sha_of_this_checkout_by_d
     # Away from the checkout, so a default of the caller's cwd differs from it.
     monkeypatch.chdir(tmp_path)
     out = tmp_path / "measurements.json"
-    # A runner has no valgrind; the internals are faked, so the counter
-    # binary only has to exist -- sys.executable does, and is never exec'd.
+    # A runner has no valgrind; the counter binary only has to exist and is never exec'd.
     assert speed.main(["measure", "--database", "docs_speed_test",
                        "--out", str(out), "--base-sha", "abc123",
                        "--valgrind", sys.executable]) == 0
@@ -372,9 +367,8 @@ def test_workload_prints_the_counts_as_json(speed: ModuleType,
 
 def test_workload_refuses_a_server_that_exits_at_startup(tmp_path: Path) -> None:
     stub, marker = tmp_path / "valgrind-stub", tmp_path / "stub-ran"
-    # POSIX: the stub IS the server, and exits at startup. The marker proves
-    # the stub ran, so the flag was threaded: on a box with a real valgrind
-    # the test would pass either way.
+    # POSIX: the stub is the server and exits at startup. The marker proves the flag was
+    # threaded; with a real valgrind the test would pass either way.
     stub.write_text('#!/bin/sh\n: > "$STUB_MARKER"\nexit 3\n', encoding="utf-8")
     stub.chmod(0o755)
     done = subprocess.run([sys.executable, str(_SCRIPT), "workload", "--database", "x",

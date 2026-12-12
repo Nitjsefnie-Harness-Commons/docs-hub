@@ -1,29 +1,23 @@
 name: tests
 
 # conftest.py drops and recreates a real `docs_test` database from
-# backend/schema.sql and runs every test not marked `portable` against it. So
-# the suites job needs a Postgres, and its matrix is over POSTGRES versions
-# rather than platforms: the service only runs on Linux behind nginx, and the
-# deployed Postgres (17) is not the only one it should work on. The portable
-# job runs the client's database-free tests on Windows, macOS and Linux.
+# backend/schema.sql and runs every test not marked `portable` against it, so
+# the suites matrix is over POSTGRES versions (the service only runs on
+# Linux, and the deployed Postgres, 17, is not the only one it should work
+# on). The portable job runs the client's database-free tests on Windows,
+# macOS and Linux.
 #
 # Both run through Nitjsefnie-Actions/test-ratchet: `plan` splits the files
-# into shards, `run` runs one shard with coverage measured and uploads it, and
-# the `report` job in ci-gate.yml merges the 17 cell's shards, gates its floor
-# in .github/ci-thresholds.json, comments on the pull request and, on a master
-# push, commits the raised records.
-#
-# tests/test_cli.py runs wherever the whole suite does: the agent-facing CLI
-# lives in this repository as docs_hub_cli/ and is driven as
-# `python -m docs_hub_cli.cli`, so there is nothing left for a runner to be
-# missing.
+# into shards; the `report` job in ci-gate.yml merges the 17 cell's shards,
+# gates its floor in .github/ci-thresholds.json and, on a master push,
+# commits the raised records.
 
 on:
   workflow_call:
   workflow_dispatch:
 
-# Least privilege: this job only reads the tree. Without an explicit block it
-# inherits the repository default, which can be read/write for the whole token.
+# Without an explicit block the token inherits the repository default, which
+# can be read/write.
 permissions:
   contents: read
 
@@ -85,9 +79,8 @@ jobs:
       fail-fast: false
       matrix:
         # 3.15 is the floor CONTRIBUTING.md states and what the deployment
-        # runs, and the majors are quoted so the service image ternary
-        # compares strings. The image is not stated here: the images job
-        # reads it from the digest-pinned Dockerfiles under
+        # runs; the majors are quoted so the image ternary compares strings.
+        # The images job reads the image from the digest-pinned Dockerfiles under
         # docker/postgres/<major>/, which Dependabot's docker ecosystem
         # updates weekly.
         python: ["3.15"]
@@ -102,8 +95,7 @@ jobs:
         env:
           POSTGRES_PASSWORD: postgres
         # Without the health check the first psql can land before the server
-        # finishes its own initdb restart, which fails as a connection refused
-        # rather than as anything to do with the tests.
+        # finishes its initdb restart and fail as a connection refused.
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
@@ -114,9 +106,8 @@ jobs:
 
     env:
       # conftest.py connects with `postgresql:///docs_test` and shells out to
-      # dropdb/createdb/psql. Both routes are libpq, so these four variables
-      # are all it takes to point the whole suite at the service container —
-      # no code in the repo needs a CI-only branch.
+      # dropdb/createdb/psql; both are libpq, so these point the suite at the
+      # service container with no CI-only code branch.
       PGHOST: localhost
       PGPORT: "5432"
       PGUSER: postgres
@@ -125,8 +116,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Nothing in this job pushes. Leaving the token in .git/config lets
-          # any later step reuse it.
+          # Nothing here pushes; the token must not stay in .git/config.
           persist-credentials: false
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -137,9 +127,8 @@ jobs:
 
       - name: Install the Postgres client
         id: apt
-        # The suite calls dropdb/createdb/psql directly. The runner image ships
-        # a client, but which major version it carries is an image detail that
-        # can change, so installing it makes the dependency explicit.
+        # The runner image's client major version can change, so install it
+        # explicitly.
         timeout-minutes: 5
         run: |
           EVIDENCE="$RUNNER_TEMP/apt-evidence"

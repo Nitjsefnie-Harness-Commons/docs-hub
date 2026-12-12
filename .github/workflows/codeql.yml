@@ -1,19 +1,14 @@
 name: codeql
 
-# Static security analysis (advanced setup, not the repo-settings "default
-# setup" — the config lives here so it is reviewable in a diff like every
-# other gate). Free on this public repository; findings land in the Security
-# tab rather than turning the build red, so a new query shipping upstream
+# Advanced setup, so the config is reviewable in a diff. Findings land in the
+# Security tab rather than turning the build red, so a new upstream query
 # cannot block an unrelated push.
 #
-# Python, JavaScript and Actions are analysed. The Python side is the auth
-# boundary: a password gate, an HMAC session cookie, an API key, and one
-# deliberately anonymous route. The JavaScript side is the SPA, which
+# The Python side is the auth boundary (password gate, HMAC session cookie,
+# API key, one deliberately anonymous route). The JavaScript side is the SPA, which
 # interpolates API-returned strings into innerHTML — precisely the shape
 # CodeQL's XSS queries exist for. Actions workflows define this repository's
-# CI gates, so they are part of the trust surface. Actions queries find
-# pull_request_target misuse, untrusted input interpolated through ${{ }}
-# into run: scripts, and over-privileged jobs.
+# CI gates, so they are part of the trust surface.
 #
 # The ci gate owns push and pull_request: the required aggregate needs this
 # leg on every PR and master push, and the config's paths-ignore replaces a
@@ -22,8 +17,8 @@ name: codeql
 on:
   workflow_call:
   schedule:
-    # Wednesday 03:47 UTC. Off the hour and off Monday deliberately: the top
-    # of the hour is when every cron on GitHub fires at once and jobs queue.
+    # Off the hour and off Monday: every cron on GitHub fires at the top of the
+    # hour and jobs queue.
     - cron: '47 3 * * 3'
   workflow_dispatch:
 
@@ -40,8 +35,7 @@ jobs:
     timeout-minutes: 15
 
     permissions:
-      # Writing the analysis results is the whole point; everything else stays
-      # read-only.
+      # Writing the results needs security-events; everything else is read-only.
       security-events: write
       actions: read
       contents: read
@@ -69,13 +63,11 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
-          # `security-extended` over the default `security` pack: this service
-          # takes untrusted HTML from agents, stores it, and serves it back —
-          # one route to anyone — which is what the extra precision-medium
-          # queries are good at.
+          # `security-extended` over `security`: this service stores untrusted
+          # HTML from agents and serves it back, which the extra
+          # precision-medium queries target.
           queries: security-extended
           # store/ holds published third-party documents with inline scripts.
-          # Analysing them would report findings against our users' content.
           config: |
             paths-ignore:
               - store

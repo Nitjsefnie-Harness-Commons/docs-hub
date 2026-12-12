@@ -1,8 +1,4 @@
-"""speed-rebaseline.yml's push step, executed under bash -e against a local bare remote.
-
-ssh is replaced at the boundary as in tests/test_ratchet_push.py: stand-in
-ssh-agent and ssh-add, and git's insteadOf turning the GitHub URL into a path.
-"""
+"""speed-rebaseline.yml's push step, executed under bash -e against a local bare remote."""
 # pylint: disable=protected-access  # Shares the sibling workflow suites' harnesses.
 from __future__ import annotations
 
@@ -60,8 +56,7 @@ def _commit(repo: Path, message: str, files: dict[str, str]) -> None:
 
 
 def _commit_symlink(repo: Path, rel: str, target: str) -> None:
-    """Commit `rel` as a symlink to `target` through the index alone, as a pull
-    request could, so no host symlink support is needed."""
+    # Through the index alone, so no host symlink support is needed.
     blob = _run_git(repo, "hash-object", "-w", "--stdin", stdin=target)
     _run_git(repo, "rm", "-r", "-q", "--cached", "--ignore-unmatch", rel)
     _run_git(repo, "update-index", "--add", "--cacheinfo", f"120000,{blob},{rel}")
@@ -71,9 +66,7 @@ def _commit_symlink(repo: Path, rel: str, target: str) -> None:
 def _seed(tmp_path: Path, *branch_commits: dict[str, str],
           link: tuple[str, str] | None = None, budget: bool = True,
           later_master: dict[str, str] | None = None) -> tuple[Path, str, str]:
-    """A bare origin: master, and the pull request branch bumping the image. Both
-    trees carry a speed.py and json.py that fail if the push step ran them;
-    `later_master` lands on master after the branch forked."""
+    # Both trees carry a speed.py and json.py that fail if the push step ran them.
     seed, origin = tmp_path / "seed", tmp_path / "origin/example/repository.git"
     seed.mkdir()
     subprocess.run(["git", "init", "-q", "-b", "master", str(seed)], check=True)
@@ -107,8 +100,7 @@ def _artifact(tmp_path: Path, origin: Path, toolchain: dict[str, str] | None = N
 
 def _push(tmp_path: Path, sha: str, key: str = "test-key",
           moved_to: str | None = None) -> subprocess.CompletedProcess[str]:
-    """Run the push step; `moved_to` moves the branch on the remote just before
-    the step's push, as a concurrent push would."""
+    # `moved_to` moves the branch on the remote just before the push, as a concurrent push would.
     script, bin_dir, home, poison = (tmp_path / name for name in ("push.sh", "bin", "home",
                                                                   "poison"))
     script.write_text(sr._step("push", sr._PUSH)["run"], encoding="utf-8", newline="\n")
@@ -147,7 +139,6 @@ def _push(tmp_path: Path, sha: str, key: str = "test-key",
 
 
 def _landed(origin: Path, master: str) -> list[tuple[str, list[str]]]:
-    """Each commit the branch holds past master, oldest first: subject, files."""
     shas = rp._git(origin, "rev-list", "--reverse", f"{master}..{_BRANCH}").splitlines()
     return [(rp._git(origin, "log", "-1", "--format=%s", sha), rp._git(
         origin, "diff-tree", "--no-commit-id", "--name-only", "-r", sha).splitlines())
@@ -155,14 +146,12 @@ def _landed(origin: Path, master: str) -> list[tuple[str, list[str]]]:
 
 
 def _message(origin: Path) -> str:
-    """The branch tip's commit message, byte for byte as the commit object holds it."""
     commit = subprocess.run(["git", "-C", str(origin), "cat-file", "commit", _BRANCH],
                             check=True, capture_output=True, text=True).stdout
     return commit.partition("\n\n")[2]
 
 
 def _pr_files_written(tmp_path: Path) -> list[Path]:
-    """Files of the pull request's tree found outside the seed checkout."""
     return [path for name in ("Dockerfile", "json.py", "speed.py")
             for path in tmp_path.rglob(name)
             if tmp_path / "seed" not in path.parents and path.parent != tmp_path / "poison"]
@@ -185,7 +174,6 @@ def test_a_toolchain_bump_lands_one_declared_rebaseline(tmp_path: Path) -> None:
     assert rp._git(origin, "show", f"{_BRANCH}:{_BUDGET}") + "\n" == _budget(_BUMPED, _RAISED)
     assert rp._git(origin, "ls-tree", _BRANCH, _BUDGET).startswith("100644 blob ")
     assert not _pr_files_written(tmp_path)
-    # The window's own gate accepts the commit as a pull request would carry it.
     clone = tmp_path / "check"
     subprocess.run(["git", "clone", "-q", str(origin), str(clone)], check=True)
     judged = subprocess.run(

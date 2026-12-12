@@ -1,14 +1,4 @@
-"""End-to-end: the real CLI, as a subprocess, against a real server.
-
-The client lives in this repository (`docs_hub_cli/`), so this file drives
-it directly instead of the copy the fleet bundle installs. It runs wherever
-the rest of the suite runs, without the bundle installed.
-
-The CLI is invoked as `python -m docs_hub_cli.cli`, not through the `docs-hub`
-console script: the console script only exists once the wheel is installed, and
-CI runs the suite from the checkout. `-m` on the submodule keeps the package
-context, so `from ._settings import setting` resolves.
-"""
+"""End-to-end: the real CLI, as a subprocess, against a real server."""
 # Pytest requests fixtures by parameter name; cli_server is used for its lifecycle.
 # pylint: disable=redefined-outer-name,unused-argument
 import json
@@ -55,15 +45,8 @@ def cli_server() -> Iterator[str]:
 
 
 def _env():
-    """Environment for the child CLI.
-
-    DOCS_HUB_URL must be in the ENVIRONMENT rather than set afterwards: the
-    module reads it at import time into `_DEFAULT_URL`, so a value that arrives
-    later is never seen. Pointing it at the local test server is also what
-    keeps this suite off the real hub -- `docs_hub_cli._settings` would
-    otherwise fall back to ~/.agent-bundle/settings.json, which on a fleet
-    machine names production.
-    """
+    # DOCS_HUB_URL is read at import into `_DEFAULT_URL`, so it must be in the environment up front.
+    # Without it `_settings` falls back to ~/.agent-bundle/settings.json, which names production.
     return {**os.environ,
             "DOCS_HUB_URL": _URL,
             "DOCS_HUB_API_KEY": "test-api-key",
@@ -91,8 +74,7 @@ def test_cli_publish_get_list(tmp_path, cli_server):
 
 
 def test_cli_publish_with_a_ttl_reports_and_lists_the_expiry(tmp_path, cli_server):
-    """`--ttl` through the real server: the timestamp is whatever the server
-    computed, so only the shape of the suffix is asserted."""
+    # The expiry is the server's clock, so only the suffix shape is asserted.
     doc = tmp_path / "d.html"
     doc.write_text("<h1>ttl</h1>", encoding="utf-8")
     pub = _run("publish", str(doc), "--slug", "cli/ttl", "--title", "CLI Ttl",
@@ -106,12 +88,7 @@ def test_cli_publish_with_a_ttl_reports_and_lists_the_expiry(tmp_path, cli_serve
 
 
 def test_cli_publishes_and_reads_back_markdown(tmp_path, cli_server):
-    """A `.md` upload through the real server, with no --format.
-
-    The filename alone makes it Markdown, `publish` says so, and
-    `get --text-only` hands the source back byte-for-byte -- the HTML
-    stripper must not run over a document that is already text.
-    """
+    # `get --text-only` must return Markdown byte-for-byte: the HTML stripper must not run on it.
     source = "# Title\n\nA line with <b>angle brackets</b> & an entity.\n"
     doc = tmp_path / "d.md"
     doc.write_text(source, encoding="utf-8")
@@ -132,19 +109,13 @@ def test_cli_tags(tmp_path, cli_server):
              "--tags", tags, "--from", "analyst", check=True)
     out = _run("tags")
     assert out.returncode == 0, out.stderr
-    # "<count>  <tag>" lines, most-used first
     lines = [ln.strip() for ln in out.stdout.strip().splitlines()]
     assert lines[0].endswith("spec") and lines[0].startswith("2")
     assert any(ln.endswith("draft") and ln.startswith("1") for ln in lines)
 
 
 def test_cli_versions_and_text_only(tmp_path, cli_server):
-    """A second publish under one slug, then `versions` and `get --text-only`.
-
-    These two subcommands have no other end-to-end cover, and --text-only is
-    the only path where the CLI transforms the bytes the server returned
-    instead of passing them through.
-    """
+    # --text-only is the only path where the CLI transforms the server's bytes.
     doc = tmp_path / "d.html"
     for body in ("<h1>one</h1>", "<h1>two</h1><script>ignore()</script>"):
         doc.write_text(body, encoding="utf-8")
@@ -152,7 +123,6 @@ def test_cli_versions_and_text_only(tmp_path, cli_server):
              "--from", "analyst", check=True)
     vers = _run("versions", "cli/vers")
     assert vers.returncode == 0, vers.stderr
-    # Newest first, one "v<n> <created_at> <posted_by> <n> bytes" line each.
     lines = vers.stdout.strip().splitlines()
     assert [ln.split()[0] for ln in lines] == ["v2", "v1"]
     assert all(ln.endswith("bytes") and "analyst" in ln for ln in lines)
@@ -162,13 +132,8 @@ def test_cli_versions_and_text_only(tmp_path, cli_server):
 
 
 def test_cli_rejects_a_missing_api_key(tmp_path, cli_server):
-    """No key -> exit 2 before any request is made.
-
-    DOCS_HUB_API_KEY is emptied AND the settings-file fallback is neutralised
-    by pointing HOME at an empty directory; an exported-but-blank value alone
-    would still let ~/.agent-bundle/settings.json supply the real key on a
-    fleet machine.
-    """
+    # A blank key alone would still fall back to ~/.agent-bundle/settings.json, so HOME is emptied
+    # too.
     env = {**_env(), "DOCS_HUB_API_KEY": "", "HOME": str(tmp_path)}
     got = subprocess.run([*CLI, "list"], capture_output=True, text=True,
                          env=env, cwd=str(_REPO), check=False)
@@ -177,7 +142,6 @@ def test_cli_rejects_a_missing_api_key(tmp_path, cli_server):
 
 
 def test_cli_delete_previews_then_confirms_against_the_real_endpoint(tmp_path, cli_server):
-    """The endpoint accepts the CLI's body keys and the token it printed."""
     doc = tmp_path / "d.html"
     doc.write_text("<h1>gone</h1>", encoding="utf-8")
     _run("publish", str(doc), "--slug", "cli/gone", "--title", "Gone",
@@ -194,8 +158,6 @@ def test_cli_delete_previews_then_confirms_against_the_real_endpoint(tmp_path, c
 
 
 def test_cli_delete_states_the_backend_token_lifetime(cli_server):
-    """The CLI's token lifetime is a constant shared with the backend's token TTL,
-    stated in the preview's token line and in the --confirm help."""
     from backend.session import DELETE_TOKEN_TTL
     stated = f"valid for {DELETE_TOKEN_TTL // 60} minutes"
     preview = _run("delete", "--slug", "cli/nothing-matches")
@@ -205,8 +167,7 @@ def test_cli_delete_states_the_backend_token_lifetime(cli_server):
 
 
 def test_cli_delete_options_send_exactly_the_endpoint_filter_keys(monkeypatch):
-    """The server ignores an unknown key, so a drift on either side would
-    drop a filter and widen the delete: compare what the CLI sends."""
+    # The server ignores an unknown key, so a drift would drop a filter and widen the delete.
     from backend.api import _FILTER_KEYS
     from docs_hub_cli import cli
     sent = []

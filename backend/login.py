@@ -1,5 +1,4 @@
-"""/login GET+POST and /logout. Verifies against the shared authdb users
-table; mints an HMAC session cookie on success. Rate-limited per IP."""
+"""/login and /logout."""
 from __future__ import annotations
 
 import time
@@ -75,8 +74,7 @@ _LOGIN_HTML = """<!DOCTYPE html>
 
 
 def _login_page(err: str, status_code: int = 200) -> HTMLResponse:
-    """The sign-in form; the {privacy} slot inside the form fills only when
-    the operator configured the notice."""
+    # The {privacy} slot fills only when the operator configured the notice.
     return HTMLResponse(
         _LOGIN_HTML.format(err=err, privacy=privacy.link("priv")),
         status_code=status_code)

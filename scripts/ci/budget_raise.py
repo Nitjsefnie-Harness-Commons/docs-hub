@@ -65,7 +65,6 @@ def _git(cwd: Path, args: list[str], timeout: float | None = None) -> subprocess
 
 
 def require_full_history(cwd: Path) -> None:
-    """A shallow history disqualifies the whole check."""
     result = _git(cwd, ["rev-parse", "--is-shallow-repository"])
     if result.returncode != 0:
         raise ValueError(
@@ -89,8 +88,7 @@ def resolve_commit(cwd: Path, rev: str) -> str:
 
 
 def resolve_pushed(cwd: Path, rev: str) -> str:
-    """A push's before, fetched by SHA from origin when the clone lacks it
-    (a force-pushed old tip is on no ref the checkout fetched)."""
+    # A force-pushed old tip is on no ref the checkout fetched, so fetch it by SHA.
     try:
         return resolve_commit(cwd, rev)
     except ValueError:
@@ -120,8 +118,6 @@ def merge_base(cwd: Path, base: str, head: str) -> str:
 
 
 def is_ancestor(cwd: Path, maybe: str, descendant: str) -> bool:
-    """Whether maybe is an ancestor of descendant (the push window's
-    membership rule)."""
     result = _git(cwd, ["merge-base", "--is-ancestor", maybe, descendant])
     if result.returncode not in (0, 1):
         raise ValueError(
@@ -131,7 +127,6 @@ def is_ancestor(cwd: Path, maybe: str, descendant: str) -> bool:
 
 
 def entry_kind(cwd: Path, commit: str, path: str) -> str | None:
-    """The tree entry's ``<mode> <type>`` at path, or None when absent."""
     listing = _git(
         cwd, ["--literal-pathspecs", "ls-tree", "-z", commit, "--", path])
     if listing.returncode != 0:
@@ -147,7 +142,6 @@ def entry_kind(cwd: Path, commit: str, path: str) -> str | None:
 
 
 def read_document(cwd: Path, commit: str, path: str) -> dict | None:
-    """The parsed document at commit, or None when absent there."""
     kind = entry_kind(cwd, commit, path)
     if kind is None:
         return None
@@ -166,8 +160,6 @@ def read_document(cwd: Path, commit: str, path: str) -> dict | None:
 
 def leaves(value: object, parts: list[str] | None = None,
            out: dict | None = None) -> dict:
-    """Leaf values keyed by their rendered path; an empty or non-object
-    value anywhere is a leaf."""
     parts, out = parts or [], out if out is not None else {}
     if not isinstance(value, dict) or not value:
         out[_key_path(parts)] = value
@@ -183,7 +175,6 @@ def _declaration_parse_error(line: str) -> str:
 
 
 def _parse_declarations(lines: list[str]) -> tuple[list, list]:
-    """Parse raw lines to (document, key, was, to); malformed is a finding."""
     declarations, errors = [], []
     for line in lines:
         match = _DECLARATION_LINE.match(line[len(_DECLARATION_PREFIX):])
@@ -203,7 +194,6 @@ def _parse_declarations(lines: list[str]) -> tuple[list, list]:
 
 def _commits_with_declaration_lines(cwd: Path, base: str,
                                     head: str) -> list[tuple[str, list[str]]]:
-    """(sha, raw declaration lines) for each window commit carrying any."""
     result = _git(cwd, ["log", "--format=%x00%H%n%B", f"{base}..{head}"])
     if result.returncode != 0:
         raise ValueError(
@@ -222,7 +212,6 @@ def _commits_with_declaration_lines(cwd: Path, base: str,
 
 
 def _commit_paths(cwd: Path, base: str, head: str) -> dict[str, list[str]]:
-    """Ordinary steps and merge contributions, never inherited parent work."""
     result = _git(cwd, ["rev-list", "--topo-order", f"{base}..{head}"])
     if result.returncode != 0:
         raise ValueError(f"cannot walk {base}..{head}: {result.stderr.strip()}")
@@ -259,7 +248,6 @@ def _step_values(cwd: Path, sha: str, chains=None) -> tuple[dict, dict]:
 
 def _collect_declarations(cwd: Path, base: str, head: str,
                           paths_by_commit: dict[str, list[str]]) -> tuple[dict, list]:
-    """Declaration pools keyed by their contributing commit."""
     pools, findings = {}, []
     for sha, lines in _commits_with_declaration_lines(cwd, base, head):
         outside = sorted(set(paths_by_commit.get(sha, [])) - {DOCUMENT})
@@ -283,7 +271,6 @@ def _collect_declarations(cwd: Path, base: str, head: str,
 
 def _sanctioned(cwd: Path, commits: dict[str, list[str]],
                 declarations: dict | None = None, chains=None) -> tuple[dict, list]:
-    """Judge contributed steps and compose unique legal endpoint pairs."""
     accepted: dict[str, list[tuple]] = {}
     findings = []
     for sha in reversed(commits):
@@ -324,9 +311,7 @@ def _sanctioned(cwd: Path, commits: dict[str, list[str]],
 def _relaxations(base: object, head: object, sanctioned: dict[str, list[tuple]],
                  toolchain_why: str = "changed without a budget-only commit") -> list[str]:
     # pylint: disable=too-many-branches
-
-    """Findings for a head document that relaxes the base's; a budget
-    absent at base is a seed."""
+    # A budget absent at base is a seed.
     if base is None:
         return []
     if head is None:
@@ -374,7 +359,6 @@ def _relaxations(base: object, head: object, sanctioned: dict[str, list[tuple]],
 
 
 def _judge(cwd: Path, window_base: str, head_sha: str) -> list[str]:
-    """Every relaxation of the budget document across the window."""
     base = read_document(cwd, window_base, DOCUMENT)
     if base is None:
         return []
@@ -395,8 +379,7 @@ def _judge(cwd: Path, window_base: str, head_sha: str) -> list[str]:
 
 
 def _judge_rewritten(cwd: Path, before_sha: str, head_sha: str) -> list[str]:
-    """Every relaxation of head's document against before's; a rewritten
-    history has no reviewed window, so no declaration sanctions a raise."""
+    # A rewritten history has no reviewed window, so no declaration sanctions a raise.
     base, head = (read_document(cwd, sha, DOCUMENT) for sha in (before_sha, head_sha))
     findings = _relaxations(base, head, {}, "changed on a push that is not a fast-forward")
     if base is None or head is None:
@@ -419,8 +402,6 @@ def _verdict(findings: list[str], against: str,
 def run(cwd: Path, base: str | None, head: str | None, before: str | None,
         event: str | None, ref_name: str | None = None,
         default_branch: str | None = None) -> tuple[int, list[str]]:
-    """(exit code, report lines): 0 clean or skipped, 1 per finding, 2
-    usage."""
     if event not in _WALK_EVENTS:
         if not base and not head:
             raise ValueError("no event name and no base or head "
@@ -436,8 +417,6 @@ def run(cwd: Path, base: str | None, head: str | None, before: str | None,
     require_full_history(cwd)
     head_sha = resolve_commit(cwd, head)
     if event == "push":
-        # A push judges before..head; the pull request's base is not an
-        # input on this route.
         if not before:
             raise ValueError("a push run needs the commit it came from "
                              "(DOCS_HUB_BEFORE_SHA)")

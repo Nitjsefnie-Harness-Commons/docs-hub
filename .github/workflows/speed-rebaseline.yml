@@ -1,9 +1,9 @@
 name: speed rebaseline
 
-# Pushes the rebaseline a speed-image or speed-lock bump pull request's new
-# toolchain needs, from the measurement that pull request's own ci gate run
-# uploaded; CONTRIBUTING.md says when. Data-only: no job checks out, reads or
-# runs anything from the pull request's tree.
+# Pushes the rebaseline a speed-image or speed-lock bump pull request needs,
+# from the measurement its own ci gate run uploaded (CONTRIBUTING.md says
+# when). Data-only: nothing from the pull request's tree is checked out, read
+# or run.
 
 on:
   workflow_dispatch:

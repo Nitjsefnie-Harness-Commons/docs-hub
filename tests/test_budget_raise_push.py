@@ -1,5 +1,5 @@
-"""Push windows: a side-branch push defers to the PR route; a default-branch
-push that rewrote history is judged by its endpoints, honouring no declaration."""
+"""Push windows: side-branch pushes defer to the PR route; rewritten default-branch pushes are
+judged by endpoints."""
 # pylint: disable=protected-access  # Use real commits and a local bare remote.
 import subprocess
 from pathlib import Path
@@ -18,8 +18,6 @@ def _budget_files(pub: int = 100, **fields) -> dict:
 
 def _force_push(tmp_path: Path, branch: str, old: dict, new: dict | None,
                 message: str = "rewritten tip") -> tuple[Path, str, str]:
-    """Push an old tip over the seed to a bare origin, then force-push a rewrite
-    of it from the seed (the seed itself when new is None); (repo, before, head)."""
     repo, _base = f._seeded(tmp_path)
     remote = tmp_path / "remote.git"
     f._git(repo, "clone", "--bare", str(repo), str(remote))
@@ -62,8 +60,7 @@ def test_a_force_push_is_skipped_off_the_default_branch_and_judged_on_it(
         assert f"not relaxed against before {before}, which is not an ancestor" in result.stdout
 
 
-# Each relaxing row names its finding; None rows pass. The first row's head
-# equals the merge base, so only judging from before refuses it.
+# The first row's head equals the merge base, so only judging from before refuses it.
 @pytest.mark.parametrize("old, new, message, finding", [
     (_budget_files(50), {f.CODE: "print(3)\n"}, None, f"{_PUB}: reference 50, head 100 — raised"),
     (_OLD, _budget_files(300), None, f"{_PUB}: reference 100, head 300 — raised"),

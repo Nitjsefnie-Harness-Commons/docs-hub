@@ -1,6 +1,4 @@
-"""The reaper is a lifespan background task; drive it through the app's
-lifespan (TestClient as a context manager runs startup/shutdown) with a
-tiny interval, and through `loop` directly for the error path."""
+"""The reaper lifespan background task, driven through the app and through `loop`."""
 import asyncio
 import os
 import subprocess
@@ -51,14 +49,10 @@ def test_lifespan_reaper_purges_expired_docs(monkeypatch):
 
 @pytest.mark.parametrize("purge_fails", [False, True])
 @pytest.mark.parametrize("cancel_inner", [False, True])
-# Keep the thread handshakes and shutdown-order verdict together in one regression.
 # pylint: disable-next=too-many-statements
 def test_lifespan_waits_for_purge_before_closing_pools(
         monkeypatch: pytest.MonkeyPatch, purge_fails: bool, cancel_inner: bool) -> None:
-    """Cancelling the await cannot stop its worker thread: shutdown must
-    drain it before closing pools, even if the purge fails while draining.
-    Release follows observed cancellation, even when shutdown starts late.
-    """
+    """Cancelling the await cannot stop its worker thread: shutdown must drain it first."""
     monkeypatch.setenv("DOCS_HUB_PURGE_INTERVAL_SECONDS", "0.05")
     started = threading.Event()
     release = threading.Event()
@@ -156,9 +150,7 @@ def test_lifespan_waits_for_purge_before_closing_pools(
 @pytest.mark.parametrize("purge_fails", [False, True])
 def test_loop_drains_purge_through_repeated_cancellation(
         monkeypatch: pytest.MonkeyPatch, purge_fails: bool) -> None:
-    """Another cancellation must leave the worker protected until it exits;
-    returning CancelledError early would let lifespan close its pools.
-    """
+    """Returning CancelledError early would let lifespan close the pools under a live worker."""
     started = threading.Event()
     release = threading.Event()
     order: list[str] = []
@@ -357,9 +349,7 @@ def _run_shutdown_probe(mode: str) -> subprocess.CompletedProcess[str]:
 
 @pytest.mark.parametrize("queued", [False, True])
 def test_runner_shutdown_drains_running_or_cancels_queued_purge(queued: bool) -> None:
-    """Runner shutdown cancels the inner task too; a subprocess bounds a
-    spinning drain, including when no purge thread ever started.
-    """
+    """Runner shutdown cancels the inner task too; a subprocess bounds a spinning drain."""
     result = _run_shutdown_probe("queued" if queued else "running")
     assert result.returncode == 0, result.stderr
     assert "runner-finished" in result.stdout
@@ -373,18 +363,14 @@ def test_runner_shutdown_drains_running_or_cancels_queued_purge(queued: bool) ->
 
 @pytest.mark.parametrize("cancel_inner", [False, True])
 def test_cancellation_before_wrapper_entry_skips_purge(cancel_inner: bool) -> None:
-    """An executor future can be running before the wrapper enters: shutdown
-    must prevent that wrapper from touching a database after the reaper exits.
-    """
+    """An executor future can run before the wrapper enters; the wrapper must skip the purge."""
     result = _run_shutdown_probe("pre-entry" if cancel_inner else "pre-entry-outer")
     assert result.returncode == 0, result.stderr
     assert result.stdout.splitlines() == ["reaper-finished", "skipped", "runner-finished"]
 
 
 def test_cancellation_during_start_decision_drains_purge() -> None:
-    """Pause after checking skip; lock contention lets the worker commit its
-    start before cancellation reads it, while a check-then-act mutant loses it.
-    """
+    """A check-then-act mutant loses a purge whose start commits after the skip check."""
     result = _run_shutdown_probe("decision")
     assert result.returncode == 0, result.stderr
     assert result.stdout.splitlines() == [
@@ -437,9 +423,7 @@ def test_start_reads_the_interval_from_the_environment(monkeypatch):
 
 @pytest.mark.parametrize("raw", ["0", "-5", "soon"])
 def test_start_rejects_a_non_positive_or_unparseable_interval(monkeypatch, raw):
-    """Zero or a negative interval turns asyncio.sleep into a bare yield, so
-    the reaper would spin on the DB forever; an unparseable one would blow
-    up deep inside the lifespan. Both fail loudly at start()."""
+    """Zero or a negative interval makes asyncio.sleep a bare yield: the reaper would spin."""
     monkeypatch.setenv("DOCS_HUB_PURGE_INTERVAL_SECONDS", raw)
 
     async def run():
@@ -450,9 +434,7 @@ def test_start_rejects_a_non_positive_or_unparseable_interval(monkeypatch, raw):
 
 
 def test_lifespan_closes_the_pools_when_the_interval_is_bad(monkeypatch):
-    """reaper.start() runs inside the lifespan's try, so a rejected interval
-    still unwinds through db.close_pools() instead of leaving the pools (and
-    their non-daemon worker threads) open."""
+    """reaper.start() runs inside the lifespan's try; the non-daemon pool threads must close."""
     monkeypatch.setenv("DOCS_HUB_PURGE_INTERVAL_SECONDS", "0")
     with pytest.raises(ValueError, match="DOCS_HUB_PURGE_INTERVAL_SECONDS"):
         with TestClient(app):
@@ -463,9 +445,7 @@ def test_lifespan_closes_the_pools_when_the_interval_is_bad(monkeypatch):
 
 
 def test_lifespan_closes_the_pools_when_the_schema_check_fails(monkeypatch):
-    """schema_check() runs inside the lifespan's try too, so a stale
-    deployment's RuntimeError unwinds through db.close_pools() rather than
-    leaking the pools migrate() just opened."""
+    """schema_check() runs inside the lifespan's try too; migrate() has already opened the pools."""
     def boom():
         raise RuntimeError("docs.expires_at is missing")
 

@@ -1,15 +1,4 @@
-"""Background purge of expired documents.
-
-Reads already hide an expired doc the moment its time passes (docs_repo's
-live filter); this loop is what actually removes the rows and the blobs.
-Runs once at startup, then every DOCS_HUB_PURGE_INTERVAL_SECONDS (default 60). One
-failed purge is logged and the loop carries on — a transient DB outage must
-not leave the service without a reaper until the next restart.
-Cancellation drains the purge's thread-completion signal before unwinding:
-runner shutdown can cancel every asyncio task, so a cancelled job alone cannot
-prove its worker has stopped. Otherwise it could reopen pools after shutdown
-closes them. Repeated cancellation and purge failures must not mask this drain.
-"""
+"""Background purge of expired documents."""
 from __future__ import annotations
 
 import asyncio
@@ -36,6 +25,10 @@ def _purge(state: dict[str, bool], lock: Lock, done: Event) -> int:
         done.set()
 
 
+# Cancellation drains the purge thread's `done` event before unwinding: runner
+# shutdown can cancel every asyncio task, so a cancelled job alone does not
+# prove its worker stopped, and the worker could reopen pools after shutdown
+# closes them. Repeated cancellation and purge failures must not mask the drain.
 async def loop(interval: float) -> None:
     while True:
         lock = Lock()
@@ -67,15 +60,8 @@ async def loop(interval: float) -> None:
 
 
 def _interval_from_env() -> float:
-    """DOCS_HUB_PURGE_INTERVAL_SECONDS as a positive finite float, or DEFAULT_INTERVAL
-    when it is unset or empty.
-
-    Rejecting 0, a negative value and inf is the point: asyncio.sleep of any
-    of those is a bare yield (or a wait that never ends), so a typo would
-    either spin purge_expired against the DB continuously or silently disable
-    the reaper for the process's whole life. Failing at startup is louder
-    than either.
-    """
+    # Rejects 0, negatives and inf: asyncio.sleep of those is a bare yield or
+    # a wait that never ends, so the reaper would spin on the DB or never run.
     raw = settings.setting("PURGE_INTERVAL_SECONDS")
     if raw is None:
         return DEFAULT_INTERVAL
@@ -90,8 +76,6 @@ def _interval_from_env() -> float:
 
 
 def start(interval: float | None = None) -> asyncio.Task:
-    """Schedule the loop on the running event loop and return the task so the
-    caller can cancel it at shutdown."""
     if interval is None:
         interval = _interval_from_env()
     return asyncio.get_running_loop().create_task(loop(interval))

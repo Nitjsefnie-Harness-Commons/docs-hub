@@ -16,9 +16,8 @@ def _publish(c, slug, body=b"<h1>x</h1>"):
                   files={"file": ("d.html", body, "text/html")}, headers=KEY)
 
 
-# KEY is a module constant that nothing mutates, and it cannot become a None
-# sentinel: `headers=None` is a meaningful argument here -- it is how a test
-# asks for an unauthenticated request.
+# KEY is never mutated; a None sentinel is impossible because `headers=None` means an
+# unauthenticated request.
 # pylint: disable-next=dangerous-default-value
 def _set_public(c, slug, public, headers=KEY):
     return c.post(f"/api/doc/{slug}/public",
@@ -93,7 +92,7 @@ def test_toggle_back_to_private():
 def test_opaque_origin_artifact_cannot_make_victim_public():
     c = _client()
     assert _publish(c, "priv/victim").status_code == 200
-    # Model the artifact request after sandboxing strips cookie authority.
+    # A sandboxed artifact request carries no cookie authority.
     anon = _client()
     r = anon.post("/api/doc/priv/victim/public", json={"public": True},
                   headers={"Origin": "null"})
@@ -110,9 +109,7 @@ def test_toggle_unknown_slug_404():
 
 
 def test_keyed_v_tail_slug_renders_latest_not_422():
-    """Slug `a/vx` — `/v` plus non-digits — is a latest slug: the keyed
-    reader gets its latest render instead of the version route's 422
-    int_parsing."""
+    """`a/vx` is a latest slug, not the version route's 422 int_parsing."""
     c = _client()
     body = b"<h1>v-tail latest</h1>"
     assert _publish(c, "a/vx", body=body).status_code == 200
@@ -122,9 +119,7 @@ def test_keyed_v_tail_slug_renders_latest_not_422():
 
 
 def test_mid_path_v_segment_slug_renders_latest():
-    """A `/v<digits>` segment in the MIDDLE of a slug is slug text, not a
-    version tail: `a/v123/b` is one slug and its latest render is what the
-    keyed reader gets."""
+    """A mid-slug `/v<digits>` segment is slug text, not a version tail."""
     c = _client()
     body = b"<h1>mid-path v</h1>"
     assert _publish(c, "a/v123/b", body=body).status_code == 200
@@ -134,7 +129,6 @@ def test_mid_path_v_segment_slug_renders_latest():
 
 
 def test_oversized_version_tail_is_404_not_500():
-    """A /v<4301 digits> tail is slug text: 404, not 500."""
     c = _client()
     _publish(c, "cap/big", body=b"<h1>big</h1>")
     r = c.get(f"/d/cap/big/v{'9' * 4301}", headers=KEY)
@@ -156,7 +150,7 @@ def test_version_at_2_to_the_63_is_404_not_500():
 
 
 def test_anonymous_oversized_version_tail_stays_gated():
-    """The gate runs before routing: oversized tails still 302 to /login."""
+    """The gate runs before routing."""
     c = _client()
     _publish(c, "cap/pub", body=b"<h1>pub</h1>")
     assert _set_public(c, "cap/pub", True).status_code == 200
@@ -166,7 +160,7 @@ def test_anonymous_oversized_version_tail_stays_gated():
 
 
 def test_public_v_digit_slug_past_the_cap_stays_gated():
-    """The gate's digit rule is unbounded; this slug stays login-gated."""
+    """The gate's digit rule has no cap."""
     c = _client()
     slug = "cap/v" + "9" * 11
     _publish(c, slug, body=b"<h1>digit slug</h1>")
@@ -177,8 +171,8 @@ def test_public_v_digit_slug_past_the_cap_stays_gated():
 
 
 def test_keyed_eleven_digit_tail_renders_its_own_slug_latest():
-    """An 11-digit tail is slug text even when a doc owns that exact slug:
-    a wider cap would match the version route and 404 instead."""
+    """An 11-digit tail is slug text even when a doc owns the slug; a wider cap would match the
+    version route and 404."""
     c = _client()
     slug = "cap/x/v" + "9" * 11
     body = b"<h1>digit tail slug</h1>"
@@ -190,8 +184,6 @@ def test_keyed_eleven_digit_tail_renders_its_own_slug_latest():
 
 
 def test_private_v_tail_slug_still_gated_anonymously():
-    """A non-public `a/vx` stays login-gated: its non-digit tail is not a
-    version path, so the hash-less classification reaches it."""
     c = _client()
     _publish(c, "a/vx")
     anon = _client()

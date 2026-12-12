@@ -29,12 +29,8 @@ async def index() -> HTMLResponse:
 
 
 def _serve(doc: dict) -> HTMLResponse:
-    """A browser-facing page for one stored version.
-
-    HTML is served verbatim and trusted to render. The CSP sandbox removes
-    its authority to act with the viewer's session while allowing scripts.
-    Markdown is rendered at serve time; the stored source is untouched.
-    """
+    # The CSP sandbox strips the trusted HTML's authority to act with the
+    # viewer's session while still allowing scripts.
     headers = {"Content-Security-Policy": ARTIFACT_CSP}
     if doc["format"] == "markdown":
         return HTMLResponse(render.render_markdown(doc["html"], doc["title"]), headers=headers)
@@ -42,8 +38,7 @@ def _serve(doc: dict) -> HTMLResponse:
 
 
 class _Int10Convertor(IntegerConvertor):
-    """At most 10 digits; a longer tail is slug text."""
-
+    # At most 10 digits; a longer tail is slug text.
     regex = "[0-9]{1,10}"
 
 
@@ -64,9 +59,8 @@ async def render_latest(request: Request, slug: str) -> Response:
     if doc is None:
         return Response("Not found", status_code=404, media_type="text/plain")
     resp = await run_db(_serve, doc)
-    # set only for anonymous public-doc reads.
     if getattr(request.state, "principal", None) == "anonymous":
-        # body may be memoryview.
+        # body may be a memoryview.
         resp.body = privacy.inject_link(bytes(resp.body))
         resp.headers["content-length"] = str(len(resp.body))
     return resp

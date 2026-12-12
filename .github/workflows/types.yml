@@ -1,12 +1,9 @@
 name: types
 
 # pyright over backend/. The suites are excluded in pyrightconfig.json: they
-# subscript psycopg's Optional-typed fetchone() on purpose — a query that
-# returns no row is exactly the failure the test is asserting against, and a
-# type checker can only ever call that an error.
-#
-# pythonPlatform is Linux, not "All": this is a server that runs on one
-# platform behind nginx, and there are no Windows branches to type-check.
+# subscript psycopg's Optional-typed fetchone() on purpose, to assert a query
+# returned no row.
+# pythonPlatform is Linux, not "All": the server runs on one platform.
 
 on:
   workflow_call:
@@ -38,15 +35,13 @@ jobs:
             requirements-dev.txt
 
       - name: Install the type checker and the runtime dependencies
-        # fastapi, starlette and psycopg carry the types this check is about:
-        # without them installed pyright reports unresolved imports and then
-        # treats every value that came from them as Unknown.
+        # Without fastapi, starlette and psycopg installed pyright reports
+        # unresolved imports and treats their values as Unknown.
         run: |
           pip install --require-hashes --only-binary=:all: --retries 8 --timeout 60 -r requirements.txt
           pip install --require-hashes -r requirements-dev.txt
 
       - name: pyright
         # `--project pyrightconfig.json` is spelled out so the base-freshness
-        # derivation sees the config: a bare `pyright` would vanish from the
-        # derived file set that leg is judged on.
+        # derivation sees the config; a bare `pyright` would drop out of it.
         run: pyright --project pyrightconfig.json

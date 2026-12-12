@@ -1,5 +1,4 @@
-"""/api/* routes. Publishing requires the agent API key; reads accept the
-key or a human cookie (the middleware already enforced one of the two)."""
+"""/api/* routes."""
 from __future__ import annotations
 
 from fastapi import APIRouter, Body, Form, Request, UploadFile
@@ -32,8 +31,7 @@ async def publish(request: Request, file: UploadFile,
     html = await file.read()
     if not html:
         return JSONResponse({"ok": False, "error": "empty file"}, status_code=400)
-    # An explicit `format` field wins; otherwise the upload's filename decides,
-    # so an older client that never sends one keeps publishing HTML.
+    # Clients that send no `format` field keep publishing HTML.
     if fmt.strip():
         fmt = fmt.strip().lower()
         if fmt not in docs_repo.FORMATS:
@@ -68,11 +66,8 @@ async def get_doc(slug: str) -> Response:
     doc = await run_db(docs_repo.get_latest, slug)
     if doc is None:
         return JSONResponse({"ok": False, "error": "not found"}, status_code=404)
-    # Agents get the stored bytes verbatim in the format they were published
-    # in; only the browser routes render Markdown.
     if doc["format"] == "markdown":
-        # nosniff: a browser reaching this route must never sniff
-        # agent-authored bytes served as text/markdown into HTML.
+        # nosniff: a browser must never sniff agent-authored markdown into HTML.
         return Response(doc["html"], media_type="text/markdown; charset=utf-8",
                         headers={"X-Content-Type-Options": "nosniff"})
     return HTMLResponse(doc["html"], headers={"Content-Security-Policy": ARTIFACT_CSP})

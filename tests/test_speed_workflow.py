@@ -1,11 +1,4 @@
-"""speed.yml's apt install and paired base measurement, executed with stubs.
-
-Each step runs under the shell GitHub gives it: `sh -e {0}` for a step of a
-container job, such as speed.yml's, and `bash -e {0}` for other jobs' steps,
-such as speed-rebaseline.yml's (`_run_step`), with a recording stub for every
-interpreter and apt tool it calls; base resolution runs the real
-scripts/ci/speed_base.py against a real repository.
-"""
+"""speed.yml's apt install and paired base measurement, executed with stubs."""
 # pylint: disable=protected-access  # Shares the budget suite's git helpers.
 from __future__ import annotations
 
@@ -63,7 +56,6 @@ def _calls(log: Path) -> list[list[str]]:
 
 
 def _container(step: dict[str, Any]) -> bool:
-    """Whether the job holding this step runs in a container, read from the workflows."""
     jobs = [job for name in ("speed.yml", "speed-rebaseline.yml") for job in yaml.safe_load(
         (f._REPO / ".github/workflows" / name).read_text(encoding="utf-8"))["jobs"].values()
         if step in job["steps"]]
@@ -73,8 +65,7 @@ def _container(step: dict[str, Any]) -> bool:
 
 
 def _shell(step: dict[str, Any], script: Path) -> list[str]:
-    """The argv GitHub runs a step with: a step naming no shell gets `sh -e {0}` in a
-    container job, where the image's dash accepts no bash syntax, else `bash -e {0}`."""
+    # A container job's image has dash, which accepts no bash syntax.
     template = step.get("shell", "sh -e {0}" if _container(step) else "bash -e {0}")
     assert "{0}" in template, f"a shell keyword this suite does not model: {template}"
     return shlex.split(template.replace("{0}", str(script)))
@@ -82,7 +73,6 @@ def _shell(step: dict[str, Any], script: Path) -> list[str]:
 
 def _run_step(step: str | dict[str, Any], cwd: Path, runner: Path, env: dict[str, str],
               path: Path | None = None) -> subprocess.CompletedProcess[str]:
-    """Run a speed.yml step named `step`, or the step `step` is, under its own shell."""
     step = _step(step) if isinstance(step, str) else step
     script = runner / "step.sh"
     script.write_text(step["run"], encoding="utf-8", newline="\n")
@@ -155,14 +145,13 @@ def test_the_resolve_step_reads_the_budget_raise_steps_event_variables() -> None
 
 
 def test_both_measure_steps_count_under_the_jobs_env_alone() -> None:
-    # speed.py hands os.environ to every counted child, so a step-level
-    # variable on one side only would sit in that side's counts alone.
+    # speed.py hands os.environ to every counted child: a step-level variable on one side
+    # would sit in that side's counts alone.
     assert "env" not in _step(_MEASURE) and "env" not in _step(_BASE)
 
 
 def _checkout(tmp_path: Path) -> dict[str, str]:
-    """A pull request's merge commit checked out: master + head, whose lock
-    differs from master's, with master past the fork point."""
+    # A merge commit checked out: master past the fork point, plus a head whose lock differs.
     repo = f._repo(tmp_path)
     for name in ("speed_base.py", "budget_raise.py", "budget_chain.py"):
         (repo / "scripts/ci").mkdir(parents=True, exist_ok=True)
@@ -177,7 +166,7 @@ def _checkout(tmp_path: Path) -> dict[str, str]:
 
 
 def _interpreters(tmp_path: Path) -> Path:
-    """`python -m venv DIR` plants a recorder at DIR/bin/python; python3 is real."""
+    # `python -m venv DIR` plants a recorder at DIR/bin/python; python3 is real.
     bin_dir = tmp_path / "bin"
     log = tmp_path / "python.log"
     _stub(bin_dir / "python", log, _RECORDER.replace(
@@ -280,10 +269,9 @@ def test_the_check_step_reads_the_event_name_through_its_env_alone() -> None:
 
 _INSTALL = "Install git, the Postgres client and valgrind"
 _ORIGINAL = "ORIGINAL\n"
-# python3 for the install step: bounded_apt.py is recorded (with the sources file as it
-# stood at the call), speed_pins.py runs for real unless $STUB_FAIL names its subcommand,
-# which prints a plausible answer and then fails, so a step that ignored the status goes on.
-# Each speed_pins.py subcommand is logged, so a command after a failure shows.
+# bounded_apt.py is recorded with the sources file as it stood at the call; speed_pins.py
+# runs for real unless $STUB_FAIL names its subcommand, which prints a plausible answer and
+# then fails, so a step that ignored the status goes on.
 _PYTHON3 = """#!/usr/bin/env bash
 if [ "$1" = scripts/ci/bounded_apt.py ]; then
   shift
@@ -311,10 +299,7 @@ _FIXTURE_SOURCES = object()  # _install's default: the sources file it writes in
 def _install(tmp_path: Path, image: str | None = None, fail: str = "",
              sources: str | None | object = _FIXTURE_SOURCES, **apt: Any,
              ) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
-    """Run the install step in an image whose sources file holds `image` (default: one built
-    at 20261123T000000Z); `apt` is what the stubbed dpkg-query and apt-cache answer
-    (sp.stub_env). `sources` None leaves DOCS_HUB_APT_SOURCES out, a string is its value,
-    and by default it names the fixture's file in tmp_path. The host's /etc is never named."""
+    # `sources` None leaves DOCS_HUB_APT_SOURCES out; the host's /etc is never named.
     repo, runner, log = tmp_path / "repo", tmp_path / "runner", tmp_path / "calls.log"
     (repo / "scripts/ci").mkdir(parents=True)
     shutil.copyfile(f._REPO / "scripts/ci/speed_pins.py", repo / "scripts/ci/speed_pins.py")
@@ -332,12 +317,10 @@ def _install(tmp_path: Path, image: str | None = None, fail: str = "",
 
 
 def _pins_run(tmp_path: Path) -> list[str]:
-    """The speed_pins.py subcommands the step ran, in order."""
     return (tmp_path / "seen-pins").read_text(encoding="utf-8").split()
 
 
 def _apt_calls(tmp_path: Path, install: str | None) -> list[list[str]]:
-    """The two bounded apt calls; `install` is the pair of counted packages, None for none."""
     evidence = f"{tmp_path}/runner/apt-evidence"
     apt = ["-o", "Acquire::Retries=0", "-o", "Acquire::http::Timeout=30",
            "-o", "Acquire::https::Timeout=30"]
@@ -396,7 +379,6 @@ def test_a_failing_helper_fails_the_install_step_before_the_target_or_apt(
     assert done.returncode != 0, done.stdout + done.stderr
     assert f"stub: speed_pins {fail} failed" in done.stderr, done.stderr
     assert calls == []
-    # No later helper command ran: the step stopped at the failing one.
     assert _pins_run(tmp_path) == ["snapshot", "sources"][:["snapshot", "sources"].index(fail) + 1]
     assert (tmp_path / "debian.sources").read_text(encoding="utf-8") == sp._image_sources()
 
@@ -431,8 +413,7 @@ def test_the_install_step_without_a_sources_path_fails_before_any_write_or_apt_c
     assert done.returncode != 0
     assert "set DOCS_HUB_APT_SOURCES to the deb822 file to write" in done.stderr, done.stderr
     assert calls == []
-    # Only the fixture inputs and the step script exist: no output line, temp file or helper
-    # log, so the guard ran before every command of the step.
+    # Only the fixture inputs and the step script exist, so the guard ran before every command.
     assert sorted(path.relative_to(tmp_path).as_posix()
                   for path in tmp_path.rglob("*") if path.is_file()) == [
         "bin/apt-cache", "bin/dpkg-query", "bin/python3", "debian.sources",

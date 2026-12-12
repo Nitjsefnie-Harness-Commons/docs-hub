@@ -11,7 +11,6 @@ import pytest
 
 import test_speed_gate as f
 
-# Each second-tree module logs its limb and whether the stub launched it.
 _TREE_LOG = ('import os\n'
              'with open(os.environ["TREE_LOG"], "a", encoding="utf-8") as log:\n'
              '    log.write("{limb} " + os.environ.get("STUB_RUN", "native") + "\\n")\n')

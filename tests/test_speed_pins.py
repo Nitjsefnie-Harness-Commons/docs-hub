@@ -16,7 +16,6 @@ import test_speed_gate as f
 pytestmark = pytest.mark.portable
 
 _SNAPSHOT = "20261123T000000Z"
-# What the speed job's install step wrote from a heredoc before it derived its snapshot.
 SOURCES = """Types: deb
 URIs: https://snapshot.debian.org/archive/debian/{ts}
 Suites: trixie trixie-updates
@@ -130,8 +129,8 @@ def test_an_unreadable_image_sources_file_is_refused(run: Run, tmp_path: Path) -
     assert code == 1 and str(path) in err and "read" in err
 
 
-# Stand-ins for the two tools `packages` runs. Each refuses any argv it was not written
-# for, and apt-cache refuses a locale other than C, whose output the helper could not read.
+# Each stand-in refuses any argv it was not written for; apt-cache refuses a locale other
+# than C, whose output the helper could not read.
 _DPKG_QUERY = r"""#!/bin/sh
 case "$*" in
   '-W -f=${Version} libc6'|'-W -f ${Version} libc6'|'-W --showformat=${Version} libc6') ;;
@@ -162,8 +161,7 @@ def apt_stubs(bin_dir: Path) -> None:
 def stub_env(libc6: str = TODAY["libc6"], valgrind: str | None = TODAY["valgrind"],
              libc6_dbg: str | None = TODAY["libc6-dbg"], *, reverse: bool = False,
              dpkg_exit: int = 0, apt_exit: int = 0) -> dict[str, str]:
-    """What the two stand-ins print, as `apt-cache policy` words it: a package whose
-    candidate is None gets no block at all, as an uncached name does."""
+    # A package whose candidate is None gets no block, as an uncached name does.
     blocks = [f"{name}:\n  Installed: (none)\n  Candidate: {candidate}\n  Version table:\n"
               f" *** {candidate} 500\n        500 https://snapshot.debian.org/archive/debian/"
               f"{_SNAPSHOT} trixie/main amd64 Packages\n        100 /var/lib/dpkg/status\n"
@@ -193,7 +191,6 @@ def _apt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]
     (["valgrind", "valgrind"], 99), (["valgrind", "libc6-dbg", "gdb"], 99)])
 def test_the_apt_cache_stand_in_takes_the_two_packages_in_either_order_and_nothing_else(
         apt: Callable[..., None], names: list[str], code: int) -> None:
-    # apt-cache policy takes its packages in any order; the stand-in models no argv order.
     apt()
     done = subprocess.run(["apt-cache", "policy", *names], capture_output=True, text=True,
                           check=False, env={**os.environ, "LC_ALL": "C"})

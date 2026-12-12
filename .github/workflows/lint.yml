@@ -1,12 +1,8 @@
 name: lint
 
-# Two gates, one job each so a failure says which tool found it.
-#
-# Style opinions stay narrow: setup.cfg sets max-line-length to the 100 this
-# codebase wraps at and ignores nothing beyond pycodestyle's own
-# defaults, and .pylintrc disables only deliberate patterns and superseded
-# rules — each with the reason written next to it. These exist for real
-# defects, not formatting preferences.
+# One job per gate so a failure says which tool found it. setup.cfg sets
+# max-line-length to the 100 this codebase wraps at; .pylintrc disables only
+# deliberate patterns and superseded rules, each with its reason beside it.
 
 on:
   workflow_call:
@@ -27,8 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Nothing in this job pushes. Leaving the token in .git/config lets
-          # any later step reuse it.
+          # Nothing here pushes; the token must not stay in .git/config.
           persist-credentials: false
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -41,9 +36,8 @@ jobs:
         run: pip install --require-hashes -r requirements-dev.txt
 
       - name: pycodestyle
-        # git ls-files, not a directory walk: it linters exactly what the
-        # repository ships, and .gitignore already denies .venv, store/ and
-        # node_modules by default.
+        # git ls-files, not a directory walk: lints exactly what the
+        # repository ships.
         run: git ls-files '*.py' | xargs pycodestyle
 
   pylint:
@@ -64,8 +58,8 @@ jobs:
             requirements-dev.txt
 
       - name: Install linters and the runtime dependencies
-        # The runtime deps too: without fastapi and psycopg importable, pylint
-        # reports 19 import-errors and stops seeing the code behind them.
+        # Without fastapi and psycopg importable, pylint reports 19
+        # import-errors and stops seeing the code behind them.
         run: |
           pip install --require-hashes --only-binary=:all: --retries 8 --timeout 60 -r requirements.txt
           pip install --require-hashes -r requirements-dev.txt

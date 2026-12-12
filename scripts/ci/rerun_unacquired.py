@@ -35,7 +35,6 @@ def unacquired(job: dict) -> bool:
 
 
 def folded_only(job: dict) -> bool:
-    """`aggregate` failing only at its fold step, every earlier step green."""
     names = [step["name"] for step in job["steps"]]
     if job["name"] != "aggregate" or job["conclusion"] != "failure" or FOLD_STEP not in names:
         return False

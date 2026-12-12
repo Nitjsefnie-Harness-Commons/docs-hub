@@ -34,11 +34,9 @@ def test_publish_then_read_roundtrip():
                headers=KEY)
     assert r.status_code == 200, r.text
     assert r.json()["version"] == 1
-    # agent read
     got = c.get("/api/doc/analyst/demo", headers=KEY)
     assert got.status_code == 200
     assert got.content == b"<h1>hello</h1>"
-    # browser render
     rendered = c.get("/d/analyst/demo", headers=KEY)
     assert rendered.content == b"<h1>hello</h1>"
 
@@ -94,7 +92,7 @@ def test_delete_preview_then_confirm():
     assert prev.status_code == 200, prev.text
     pj = prev.json()
     assert pj["preview"] is True and pj["count"] == 2
-    assert docs_repo.get_latest("analyst/d1") is not None  # preview deletes nothing
+    assert docs_repo.get_latest("analyst/d1") is not None
     conf = c.post("/api/delete",
                   json={"project": "analyst", "confirm_token": pj["confirm_token"]},
                   headers=KEY)
@@ -160,7 +158,6 @@ def test_delete_token_bound_to_filters():
     _publish(c, "beta/d2", project="beta")
     prev = c.post("/api/delete", json={"project": "analyst"}, headers=KEY)
     token = prev.json()["confirm_token"]
-    # token from project=analyst must not confirm a project=beta delete
     r = c.post("/api/delete",
                json={"project": "beta", "confirm_token": token}, headers=KEY)
     assert r.status_code == 409
@@ -226,9 +223,7 @@ def test_api_tags():
     assert body["ok"] is True
     by = {t["tag"]: t["count"] for t in body["tags"]}
     assert by == {"spec": 2, "draft": 1, "report": 1}
-    # most-used first
     assert body["tags"][0]["tag"] == "spec" and body["tags"][0]["count"] == 2
-    # project-scoped
     r2 = c.get("/api/tags?project=beta", headers=KEY)
     assert r2.json()["tags"] == [{"tag": "report", "count": 1}]
 
@@ -238,10 +233,7 @@ def test_api_tags_requires_auth():
 
 
 def test_api_list_serialises_expires_at():
-    """A doc with an expiry carries a datetime out of list_docs; JSONResponse
-    cannot dump one, so /api/list must render it as an ISO string — and null
-    for a permanent doc. Set the column directly: the publish endpoint grows
-    its own ttl field later, and this must not wait for it."""
+    # JSONResponse cannot dump the datetime list_docs returns, so /api/list renders an ISO string.
     c = _client()
     _publish(c, "exp/soon")
     _publish(c, "exp/never")
@@ -447,9 +439,6 @@ def test_list_and_versions_carry_format():
 
 def test_format_inference_edge_cases():
     c = _client()
-    # The filename match is case-insensitive, in both the extension and the
-    # long spelling; an explicit `format` wins whatever case it arrives in;
-    # a filename with no extension at all falls back to HTML.
     cases = [
         ("md/up", "README.MD", {}, "markdown"),
         ("md/long", "notes.Markdown", {}, "markdown"),

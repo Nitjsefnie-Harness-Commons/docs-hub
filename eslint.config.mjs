@@ -1,24 +1,12 @@
-// ESLint flat config: public/ and tests/.
-//
-// This does NOT introduce a build step -- the invariant in CONTRIBUTING.md
-// still holds. public/*.js is served to the browser byte-for-byte; eslint is
-// a CI gate that reads those files and emits nothing. package.json pins
-// only CI tooling and lets Dependabot bump it.
-//
-// Rules are the recommended set (real defects: undeclared identifiers, unused
-// bindings, unreachable code, duplicate keys) plus four for the mistakes
-// public/app.js is exposed to: one script, no modules, so a stray
-// `var` or an accidental `==` is hard to see. tests/**/*.mjs gets Node
-// globals, no extra rules. Style opinions -- quotes, semicolons,
-// indentation -- are absent.
+// ESLint flat config. Not a build step: public/*.js is served byte-for-byte (CONTRIBUTING.md).
+// The extra rules guard public/app.js, one script with no modules, where a stray `var` or `==` hides.
 
 import js from "@eslint/js";
 import globals from "globals";
 
 export default [
   {
-    // The store holds published documents, which are arbitrary third-party
-    // HTML with inline scripts. Linting them would be linting our users.
+    // The store holds published third-party HTML with inline scripts.
     ignores: ["store/**", "node_modules/**", ".venv/**"],
   },
   js.configs.recommended,
@@ -26,14 +14,13 @@ export default [
     files: ["public/**/*.js"],
     languageOptions: {
       ecmaVersion: 2024,
-      // Plain <script>, not a module: index.html loads app.js directly.
+      // index.html loads app.js as a plain script.
       sourceType: "script",
       globals: { ...globals.browser },
     },
     rules: {
       "no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
-      // `== null` stays allowed ("smart"): it is the idiomatic null-or-undefined
-      // test, and this file uses it against optional API fields.
+      // "smart" keeps `== null`, which app.js uses on optional API fields.
       eqeqeq: ["error", "smart"],
       "no-var": "error",
       "prefer-const": "error",

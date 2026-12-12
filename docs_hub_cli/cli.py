@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
-"""docs-hub CLI — publish documents to docs.nitjsefni.eu, read them and delete them.
-
-Auth: DOCS_HUB_API_KEY from the environment; if absent, falls back to
-reading env.DOCS_HUB_API_KEY out of ~/.agent-bundle/settings.json directly.
-Base URL: DOCS_HUB_URL or the production default.
-Cross-platform: stdlib only (urllib), no third-party deps.
-"""
+"""docs-hub CLI: publish, read and delete documents on docs.nitjsefni.eu."""
 from __future__ import annotations
 
 import argparse
@@ -22,16 +16,11 @@ from html.parser import HTMLParser
 
 from ._settings import setting
 
-# The hub host is deployment identity, not a property of this CLI, so it lives
-# in the `env` block of ~/.agent-bundle/settings.json. DOCS_HUB_URL is the
-# documented override, and that same key is the source: no literal is baked
-# into a script that ships to every machine.
+# The hub host is deployment identity: no literal in a script that ships to every machine.
 _DEFAULT_URL = setting("DOCS_HUB_URL", "")
 
-# Tags whose text content is layout/markup noise, not document prose.
 _SKIP_TAGS = {"script", "style", "head", "title", "noscript", "template"}
 _HEADING_TAGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
-# Tags that imply a line break in the rendered text.
 _BLOCK_TAGS = {"p", "div", "br", "hr", "li", "tr", "section", "article",
                "header", "footer", "nav", "aside", "main", "ul", "ol",
                "table", "thead", "tbody", "blockquote", "pre", "figure",
@@ -39,10 +28,6 @@ _BLOCK_TAGS = {"p", "div", "br", "hr", "li", "tr", "section", "article",
 
 
 class _TextExtractor(HTMLParser):
-    """Collect rendered text from HTML, dropping script/style/head content
-    and inserting newlines at block boundaries. convert_charrefs (default)
-    unescapes entities for us."""
-
     def __init__(self) -> None:
         super().__init__()
         self._parts: list[str] = []
@@ -96,8 +81,6 @@ class _TextExtractor(HTMLParser):
 
 
 def _html_to_text(raw: bytes) -> str:
-    """Strip HTML to text with heading and bold markers: drop markup-noise tags,
-    break at block boundaries, collapse intra-line whitespace and blank-line runs."""
     parser = _TextExtractor()
     parser.feed(raw.decode("utf-8", "replace"))
     parser.close()
@@ -117,9 +100,6 @@ def _base_url() -> str:
 
 
 def _api_key() -> str:
-    # env -> settings.json, via the shared reader. One reader means one
-    # precedence order for every deployment value, and no second place to fix
-    # when it changes.
     key = setting("DOCS_HUB_API_KEY", "")
     if not key:
         print("ERROR: DOCS_HUB_API_KEY not set (env or ~/.agent-bundle/settings.json)",
@@ -130,13 +110,8 @@ def _api_key() -> str:
 
 def _request(method: str, path: str, *, data: bytes | None = None,
              headers: dict | None = None) -> tuple[int, bytes, str]:
-    """Issue one request and return (status, body, content type).
-
-    The content type is part of the answer because the body alone does not
-    say what it is: /api/doc serves a Markdown document as text/markdown and
-    an HTML one as text/html, and that header is how `get --text-only` knows
-    not to run the HTML stripper over Markdown source.
-    """
+    # The content type is returned because /api/doc serves Markdown as text/markdown and HTML as
+    # text/html, and `get --text-only` needs it to skip the HTML stripper on Markdown.
     req = urllib.request.Request(_base_url() + path, data=data, method=method)
     req.add_header("x-docs-key", _api_key())
     for k, v in (headers or {}).items():
@@ -147,17 +122,13 @@ def _request(method: str, path: str, *, data: bytes | None = None,
     except urllib.error.HTTPError as e:
         return e.code, e.read(), e.headers.get("Content-Type", "")
     except urllib.error.URLError as e:
-        # Connection refused / DNS failure / timeout — clean message, not a
-        # traceback (URLError is the non-HTTP failure superclass).
         print(f"ERROR: connection to {_base_url()} failed: {e.reason}",
               file=sys.stderr)
         sys.exit(1)
 
 
 def _qs_escape(s: str) -> str:
-    """RFC 6266 quoted-string escaping for Content-Disposition headers.
-    Strips CR/LF (illegal in HTTP header values, classic header-injection
-    vector) and backslash-escapes `\\` and `"`."""
+    # RFC 6266 quoted-string; CR/LF are stripped to block header injection.
     return (s.replace("\r", "").replace("\n", "")
              .replace("\\", "\\\\").replace('"', '\\"'))
 
@@ -184,25 +155,19 @@ def cmd_publish(args: argparse.Namespace) -> int:
         with open(args.file, "rb") as f:
             blob = f.read()
     except OSError as e:
-        # One line, like every other failure here — a traceback for a
-        # mistyped path tells the operator nothing the message does not.
         print(f"ERROR: cannot read {args.file}: {e.strerror}",
               file=sys.stderr)
         return 1
     fields = {"slug": args.slug, "title": args.title,
               "tags": args.tags or "", "project": args.project or "",
               "from": getattr(args, "from")}
-    # Sent only when given: the absence of the field is what asks for a
-    # permanent document, and every publish restates the lifetime, so a
-    # republish without --ttl is how an expiring document becomes permanent.
-    # Stripped first: `--ttl "  "` is the same request as no --ttl at all,
-    # and sending it blank would state a lifetime the wire format does not.
+    # Sent only when given: an absent field asks for a permanent document, and every publish
+    # restates the lifetime. Stripped, because a blank --ttl is the same as none.
     ttl = args.ttl.strip()
     if ttl:
         fields["ttl"] = ttl
-    # Also sent only when given: the multipart part already carries the
-    # filename, and the server reads `.md`/`.markdown` off it, so publishing
-    # notes.md needs no flag. Sending a default would overrule that guess.
+    # Sent only when given: a default would overrule the server's guess from the .md/.markdown
+    # filename.
     if args.format:
         fields["format"] = args.format
     body, ctype = _multipart(fields, "file", os.path.basename(args.file), blob)
@@ -211,8 +176,7 @@ def cmd_publish(args: argparse.Namespace) -> int:
     try:
         payload = json.loads(raw)
     except ValueError:
-        # Non-JSON body (e.g. a Cloudflare 502 HTML page) — report status +
-        # a short preview instead of a JSONDecodeError traceback.
+        # e.g. a Cloudflare 502 HTML page.
         preview = raw[:200].decode("utf-8", "replace")
         print(f"ERROR: HTTP {status}: non-JSON response: {preview}",
               file=sys.stderr)
@@ -221,15 +185,13 @@ def cmd_publish(args: argparse.Namespace) -> int:
         print(f"ERROR: {payload.get('error', raw)}", file=sys.stderr)
         return 1
     if ttl and "expires_at" not in payload:
-        # The key is absent, not null: a server older than the ttl field,
-        # which accepted the publish and dropped the lifetime. Saying nothing
-        # would leave the operator believing the document expires.
+        # Absent, not null: a server older than the ttl field accepted the publish and dropped the
+        # lifetime.
         print("WARNING: server did not confirm an expiry (it predates --ttl); "
               "the document is permanent", file=sys.stderr)
     suffix = f" (expires {payload['expires_at']})" if payload.get("expires_at") else ""
-    # Read off the response, not off --format: the server decides, and with
-    # no flag the decision came from the filename. A server predating the
-    # field omits it, which is an HTML document and gets no marker.
+    # From the response, not --format: the server decides. A server predating the field omits it
+    # (HTML).
     if payload.get("format") == "markdown":
         suffix += " [markdown]"
     print(f"published {payload['slug']} v{payload['version']} "
@@ -243,8 +205,7 @@ def cmd_get(args: argparse.Namespace) -> int:
     if status != 200:
         print(f"ERROR: HTTP {status}", file=sys.stderr)
         return 1
-    # Markdown source is already the readable text --text-only asks for;
-    # stripping it as HTML would eat every `<` construct in it.
+    # Stripping Markdown as HTML would eat every `<` construct in it.
     strip = args.text_only and not content_type.lower().startswith("text/markdown")
     out = _html_to_text(raw).encode("utf-8") if strip else raw
     if args.output:
@@ -325,9 +286,6 @@ def cmd_versions(args: argparse.Namespace) -> int:
 
 
 def cmd_tags(args: argparse.Namespace) -> int:
-    """List every tag in use with its count (most-used first). Agents call
-    this before `publish` so they pick from the established tag set instead
-    of inventing parallel ones."""
     query = urllib.parse.urlencode({"project": args.project}) if args.project else ""
     path = "/api/tags" + ("?" + query if query else "")
     status, raw, _ = _request("GET", path)
@@ -359,10 +317,7 @@ def _deleted_count(payload: dict) -> int:
 
 
 def cmd_delete(args: argparse.Namespace) -> int:
-    """Bulk-delete documents by filter through the endpoint's two steps: no
-    --confirm previews and prints a token; --confirm TOKEN, with the same
-    filters, deletes. One request per run, so a delete is never one call."""
-    # A blank filter is no filter, as for the server, which ignores it too.
+    # A blank filter is no filter; the server ignores it too.
     body = {k: getattr(args, k) for k in _DELETE_FILTERS if getattr(args, k).strip()}
     if not body:
         args.parser.error("at least one filter is required "
@@ -412,11 +367,7 @@ def cmd_delete(args: argparse.Namespace) -> int:
 
 def main() -> int:
     for _stream in (sys.stdout, sys.stderr):
-        # getattr rather than a bare call inside try/except AttributeError:
-        # both spellings behave identically at runtime, but typeshed types
-        # sys.stdout as TextIO, which has no `reconfigure`, so only this one
-        # type-checks. The sibling parsers extracted from the same bundle use
-        # the same idiom.
+        # getattr, because typeshed types sys.stdout as TextIO, which has no `reconfigure`.
         _reconfigure = getattr(_stream, "reconfigure", None)
         if _reconfigure is not None:
             try:

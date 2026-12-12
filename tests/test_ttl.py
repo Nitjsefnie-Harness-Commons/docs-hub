@@ -15,9 +15,7 @@ def test_parse_ttl_accepts_each_unit(text, seconds):
 @pytest.mark.parametrize("text", [
     "", "  ", "0", "0h", "-1", "1x", "h", "1.5h", "1h30m", "abc", "1 h 2",
     "3651d", "99999999999w",
-    # Arabic-Indic three. `\d` matches it under Unicode semantics, and the
-    # int() that followed would happily read it as 3 -- a ttl spelled in
-    # digits the operator did not type. The pattern is ASCII-only.
+    # Arabic-Indic three: `\d` matches it under Unicode semantics and int() reads it as 3.
     "\u0663h",
 ])
 def test_parse_ttl_rejects_bad_input(text):
@@ -26,17 +24,13 @@ def test_parse_ttl_rejects_bad_input(text):
 
 
 def test_parse_ttl_rejects_a_long_trailing_space_run_without_backtracking():
-    # A digit followed by a huge run of spaces is the shape that backtracks
-    # quadratically in a regex with two ambiguous whitespace runs, and the value
-    # arrives straight from a publish form field. The length guard rejects it
-    # before the regex ever sees it.
+    # Backtracks quadratically in a regex with two ambiguous whitespace runs; the value
+    # comes straight from a publish form field, so the length guard must reject it first.
     with pytest.raises(ValueError, match="^invalid ttl"):
         parse_ttl("9" + " " * 20000)
 
 
 def test_parse_ttl_rejects_an_absurdly_long_digit_string():
-    # The length guard, from the other side: a digit string long enough to
-    # trip CPython's own 4300-digit int()-from-str limit never reaches int()
-    # at all, so the rejection is the ttl contract's message either way.
+    # Past CPython's 4300-digit int() limit, the length guard still gives the ttl message.
     with pytest.raises(ValueError, match="^invalid ttl"):
         parse_ttl("9" * 5000)
