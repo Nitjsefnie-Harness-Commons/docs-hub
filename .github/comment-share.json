@@ -4,116 +4,92 @@
     408
   ],
   ".github/dependabot.yml": [
-    1303,
-    1944
+    982,
+    2032
   ],
   ".github/workflows/actionlint.yml": [
-    2057,
-    3449
+    1559,
+    3038
   ],
   ".github/workflows/ci-gate.yml": [
-    1014,
-    4377
+    966,
+    5030
   ],
   ".github/workflows/codeql.yml": [
-    1528,
-    2437
+    1102,
+    2064
   ],
   ".github/workflows/eslint.yml": [
-    753,
-    1267
+    493,
+    1051
   ],
   ".github/workflows/lint.yml": [
-    685,
-    1759
+    431,
+    1600
   ],
   ".github/workflows/release.yml": [
-    2737,
-    6259
+    2342,
+    9053
   ],
   ".github/workflows/secrets.yml": [
-    1299,
-    2294
+    785,
+    1540
   ],
   ".github/workflows/tag.yml": [
-    3090,
-    8387
+    1921,
+    7218
   ],
   ".github/workflows/tests.yml": [
-    2702,
-    7355
+    2078,
+    6848
   ],
   ".github/workflows/types.yml": [
-    678,
-    1329
-  ],
-  "backend/api.py": [
-    1001,
-    5502
+    444,
+    1190
   ],
   "backend/app.py": [
-    512,
-    1524
+    346,
+    1400
   ],
   "backend/auth.py": [
     194,
     1113
   ],
-  "backend/db.py": [
-    819,
-    2818
-  ],
   "backend/docs_repo.py": [
-    3863,
-    12105
+    1663,
+    9905
   ],
   "backend/reaper.py": [
-    1291,
-    2762
-  ],
-  "backend/render.py": [
-    513,
-    2372
-  ],
-  "backend/session.py": [
-    999,
-    4196
+    658,
+    2129
   ],
   "backend/settings.py": [
-    332,
-    580
-  ],
-  "backend/storage.py": [
-    1133,
-    3409
+    141,
+    389
   ],
   "backend/ttl.py": [
-    1258,
-    1795
+    407,
+    944
   ],
   "backend/views.py": [
-    412,
-    1726
+    350,
+    2039
   ],
   "backend/workers.py": [
     206,
     489
   ],
   "docs_hub_cli/__init__.py": [
-    375,
-    399
+    55,
+    79
   ],
   "docs_hub_cli/_settings.py": [
-    2002,
-    2881
-  ],
-  "docs_hub_cli/cli.py": [
-    3269,
-    12578
+    357,
+    1236
   ],
   "eslint.config.mjs": [
-    885,
-    1384
+    321,
+    820
   ],
   "public/app.js": [
     3597,
@@ -135,28 +111,16 @@
     320,
     1492
   ],
-  "tests/test_cli.py": [
-    2038,
-    5771
-  ],
   "tests/test_cli_filters.py": [
     268,
     1665
   ],
-  "tests/test_cli_unit.py": [
-    6113,
-    33160
-  ],
   "tests/test_db.py": [
-    2751,
-    6995
-  ],
-  "tests/test_reaper.py": [
-    2003,
-    12785
+    1117,
+    4708
   ],
   "tests/test_ttl.py": [
-    550,
-    1358
+    286,
+    1094
   ]
 }
