@@ -71,7 +71,6 @@ def _main(monkeypatch, transport, *argv):
     return cli.main()
 
 
-
 def test_text_only_drops_script_and_style_content():
     html = (b"<style>body{color:red}</style><p>kept</p>"
             b"<script>var x = 'dropped';</script>")
@@ -168,7 +167,6 @@ def test_text_only_decodes_invalid_utf8_without_raising():
     assert cli._html_to_text(b"<p>caf\xff</p>") == "caf�\n"
 
 
-
 def test_multipart_carries_every_field_and_the_file():
     body, ctype = cli._multipart({"slug": "a/b", "title": "T"},
                                  "file", "doc.html", b"<h1>x</h1>")
@@ -202,7 +200,6 @@ def test_qs_escape_strips_newlines_and_escapes_backslashes():
     assert cli._qs_escape('a\r\nb\\c"d') == 'ab\\\\c\\"d'
 
 
-
 def test_base_url_strips_a_trailing_slash(monkeypatch):
     monkeypatch.setattr(cli, "_DEFAULT_URL", "https://example.test/")
     assert cli._base_url() == "https://example.test"
@@ -228,7 +225,6 @@ def test_api_key_without_a_key_exits_2(monkeypatch, capsys):
         cli._api_key()
     assert exc.value.code == 2
     assert "DOCS_HUB_API_KEY not set" in capsys.readouterr().err
-
 
 
 class _Resp:
@@ -297,7 +293,6 @@ def test_request_exits_1_when_the_connection_fails(monkeypatch, capsys):
     err = capsys.readouterr().err
     assert "connection to " + _DEAD_URL + " failed" in err
     assert "Connection refused" in err
-
 
 
 def _doc(tmp_path, body=b"<h1>x</h1>"):
@@ -511,7 +506,6 @@ def test_publish_marks_markdown_after_the_expiry(tmp_path, monkeypatch, capsys):
         " (expires 2026-09-14T12:00:00+00:00) [markdown]\n")
 
 
-
 def test_get_writes_bytes_to_the_output_file(tmp_path, monkeypatch, capsys):
     out = tmp_path / "got.html"
     tr = _Transport((200, b"<h1>doc</h1>"))
@@ -563,7 +557,6 @@ def test_get_reports_an_http_error_status(monkeypatch, capsys):
     tr = _Transport((404, b""))
     assert _main(monkeypatch, tr, "get", "missing") == 1
     assert capsys.readouterr().err == "ERROR: HTTP 404\n"
-
 
 
 _DOCS = {"docs": [
@@ -656,7 +649,6 @@ def test_list_marks_markdown_docs(monkeypatch, capsys):
     assert lines[3].endswith(" Both [markdown] expires 2026-09-14T12:00:00+00:00")
 
 
-
 def test_versions_renders_a_row_per_version(monkeypatch, capsys):
     tr = _Transport((200, _json({"versions": [
         {"version": 2, "created_at": "2026-08-23T00:00:00", "posted_by": "a",
@@ -689,7 +681,6 @@ def test_versions_reports_an_http_error_status(monkeypatch, capsys):
     assert capsys.readouterr().err == "ERROR: HTTP 404\n"
 
 
-
 def test_tags_renders_count_and_tag(monkeypatch, capsys):
     tr = _Transport((200, _json({"tags": [{"tag": "spec", "count": 7},
                                           {"tag": "plan", "count": 2}]})))
@@ -708,7 +699,6 @@ def test_tags_reports_an_http_error_status(monkeypatch, capsys):
     tr = _Transport((503, b""))
     assert _main(monkeypatch, tr, "tags") == 1
     assert capsys.readouterr().err == "ERROR: HTTP 503\n"
-
 
 
 def test_main_requires_a_subcommand(monkeypatch):
