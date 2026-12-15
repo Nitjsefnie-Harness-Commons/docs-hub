@@ -146,7 +146,7 @@ commands are listed below; CodeQL runs on GitHub:
 | `lint` | pycodestyle, pylint | `git ls-files '*.py' \| xargs pycodestyle` / `... \| xargs pylint --rcfile=.pylintrc` |
 | `types` | pyright over `backend/` | `pyright` |
 | `eslint` | eslint over `public/` and the JavaScript tests in `tests/` | `npm ci && npx eslint public tests` |
-| `audit` | pip-audit over each of the six requirements manifests separately (a joint `--require-hashes` run fails), plus `npm audit` over `package-lock.json`, through `Nitjsefnie-Actions/dependency-audit`; also on a daily cron | `pip-audit -r requirements.txt` and the same again for each of the other five: `requirements-dev.txt`, `requirements-audit.txt`, `requirements-zizmor.txt`, `requirements-build.txt`, `requirements-speed.txt`; `npm audit --audit-level=low` |
+| `audit` | pip-audit over each of the six requirements manifests separately (a joint `--require-hashes` run fails), plus `npm audit` over `package-lock.json`, through `Nitjsefnie-Actions/dependency-audit`; also on a daily cron | `pip-audit -r requirements.txt` and the same again for each of the other five: `requirements-dev.txt`, `requirements-audit.txt`, `requirements-zizmor.txt`, `requirements-build.txt`, `requirements-speed.txt`; `npm audit --audit-level=low --package-lock-only` |
 | `codeql` | security analysis of the Python, JavaScript and Actions (the workflows language), weekly cron | — (GitHub-hosted) |
 | `size-baseline` | the tracked-file line-count ratchet over `.github/size-baseline.json` | — (GitHub-hosted action) |
 | `actionlint` | actionlint + zizmor over the workflows themselves | `actionlint .github/workflows/*.yml && zizmor .github/workflows/` |
