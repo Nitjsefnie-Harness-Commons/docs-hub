@@ -247,10 +247,10 @@ pull request, and never force-pushes, so a branch that moved after its
 fetch rejects the push. Besides a failed API or git call, it refuses a
 `pr` input that is not a pull request number; a pull request that is not
 open, whose head is in a fork or is the default branch, or whose head
-does not read as a full commit id and a branch name; an author that does
-not read as a GitHub login (an app's ends in `[bot]`) and a numeric
-account id; a head with no completed `ci gate` run from this repository
-and that branch, or whose newest such run carries no unexpired
+does not read as a full commit id and a branch name; an author whose login
+does not read as a GitHub login (an app's ends in `[bot]`) or whose id is
+not a numeric account id; a head with no completed `ci gate` run from this
+repository and that branch, or whose newest such run carries no unexpired
 `speed-measurement` artifact; an artifact or work directory that already
 exists on the runner; an empty deploy key; a branch that moved after the
 dispatch read its head (dispatch again); a merge base with `master` that
@@ -317,9 +317,11 @@ requires a force-with-lease push against the fetched pull request head.
 If both rebaseline commits are kept instead, put any missing window net
 declaration lines into the message of the second rebaseline commit (a
 commit that changes the budget; the line in an empty commit does not
-count); the gate names each missing one. `@dependabot recreate`, or a superseding
-Dependabot pull request, drops the commit, and it is redone by a new
-dispatch or from the new run's artifact.
+count), and, when that commit is the workflow's, above its final
+`Co-Authored-By:` paragraph, which must stay last for `pr gate` to admit
+the commit; the gate names each missing one. `@dependabot recreate`, or a
+superseding Dependabot pull request, drops the commit, and it is redone
+by a new dispatch or from the new run's artifact.
 
 The speed job runs in a container from the image `docker/speed/Dockerfile`
 pins by digest, and installs valgrind and `libc6-dbg` at exact versions from
