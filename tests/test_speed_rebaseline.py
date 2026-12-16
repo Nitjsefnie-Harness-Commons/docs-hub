@@ -244,7 +244,8 @@ def test_the_newest_completed_ci_gate_run_of_the_head_gives_the_measurement(tmp_
     assert outputs == {"run_id": "13"}
 
 
-@pytest.mark.parametrize("runs, artifacts, complaint", [([], {}, "no completed ci gate run"),
+@pytest.mark.parametrize("runs, artifacts, complaint", [
+    ([], {}, "no completed ci gate run"),
     ([_gate_run(14, "2026-12-07T13:00:00Z", status="in_progress")], {"14": [_artifact()]},
      "no completed ci gate run"),
     ([_gate_run(15, "2026-12-07T14:00:00Z", sha="b" * 40)], {"15": [_artifact()]},
