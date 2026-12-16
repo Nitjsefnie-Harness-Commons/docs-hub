@@ -44,7 +44,7 @@ jobs:
           case "$DOCS_HUB_PR" in
             ''|0*|*[!0123456789]*) echo "pr '$DOCS_HUB_PR' is not a pull request number" >&2; exit 1 ;;
           esac
-          answer="$(gh api "repos/$DOCS_HUB_REPO/pulls/$DOCS_HUB_PR" --jq '.state, .head.repo.full_name, .head.sha, .head.ref, .user.login, .user.id')"
+          answer="$(gh api "repos/$DOCS_HUB_REPO/pulls/$DOCS_HUB_PR" --jq '.state, .head.repo.full_name, .head.sha, .head.ref, .user.login // empty, .user.id // empty')"
           mapfile -t fields <<< "$answer"
           if [ "${#fields[@]}" -ne 6 ]; then
             echo "pull request #$DOCS_HUB_PR read as ${#fields[@]} lines, not the 6 fields asked for" >&2

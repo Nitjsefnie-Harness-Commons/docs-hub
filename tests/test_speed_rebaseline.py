@@ -139,8 +139,7 @@ elif url.path == repo + "actions/workflows/ci-gate.yml/runs" and set(query) <= {
     runs = [run for run in json.loads(os.environ["STUB_RUNS"])
             if all(run[key] == query[key] for key in ("event", "status", "head_sha")
                    if key in query)]
-    answer = {"total_count": len(runs),
-              "workflow_runs": runs[:int(query.get("per_page", 30))]}
+    answer = {"total_count": len(runs), "workflow_runs": runs[:int(query.get("per_page", 30))]}
 elif (url.path.startswith(repo + "actions/runs/") and url.path.endswith("/artifacts")
       and set(query) <= {"per_page"}):
     run = url.path[len(repo + "actions/runs/"):-len("/artifacts")]
@@ -156,7 +155,7 @@ sys.exit(subprocess.run(["jq", "-r", jq], input=json.dumps(answer), text=True,
 
 
 def _pr(state: str = "open", repo: str | None = "example/repository", sha: str = _SHA,
-        ref: str = _BRANCH, login: Any = "example-author", uid: Any = 4242) -> dict[str, Any]:
+        ref: str = _BRANCH, login: Any = "qx7-author-fixture", uid: Any = 4242) -> dict[str, Any]:
     return {"state": state, "head": {"repo": repo and {"full_name": repo}, "sha": sha, "ref": ref},
             "user": {"login": login, "id": uid}}
 
@@ -192,7 +191,7 @@ def _read_head(tmp_path: Path, number: str, pr: dict[str, Any]
                                           "DOCS_HUB_DEFAULT_BRANCH": "master"}, [], {}, pr)
 
 
-@pytest.mark.parametrize("login", ["a1-b2", "dependabot[bot]"])
+@pytest.mark.parametrize("login", ["qx7-fixture-b2", "dependabot[bot]"])
 def test_an_open_same_repository_pull_request_gives_its_head(tmp_path: Path, login: str) -> None:
     done, outputs, calls = _read_head(tmp_path, "326", _pr(login=login))
     assert done.returncode == 0, done.stdout + done.stderr
@@ -201,20 +200,16 @@ def test_an_open_same_repository_pull_request_gives_its_head(tmp_path: Path, log
 
 
 @pytest.mark.parametrize("number, pr, complaint", [
-    ("326", _pr(state="closed"), "closed"),
-    ("326", _pr(repo="someone/fork"), "someone/fork"),
-    ("326", _pr(repo=None), "null"),
-    ("326", _pr(sha="A" * 40), "AAAA"),
+    ("326", _pr(state="closed"), "closed"), ("326", _pr(repo="someone/fork"), "someone/fork"),
+    ("326", _pr(repo=None), "null"), ("326", _pr(sha="A" * 40), "AAAA"),
     ("326", _pr(sha="a" * 39), "a" * 39), ("326", _pr(sha="a" * 41), "a" * 41),
-    ("326", _pr(ref="feature..x"), "feature..x"),
-    ("326", _pr(ref="master"), "master"),
-    ("326", _pr(ref="two\nlines"), "fields"),
+    ("326", _pr(ref="feature..x"), "feature..x"), ("326", _pr(ref="master"), "master"),
+    ("326", _pr(ref="two\nlines"), "fields"), ("326", _pr(login=None), "fields"),
     *[("326", _pr(login=bad), f"login '{bad}'")
       for bad in ("-lead", "trail-", "a--b", "two words", "[bot]", "a[bot]x", "")],
     *[("326", _pr(uid=bad), f"id '{bad}'") for bad in (0, "012", -1, 1.5)],
-    ("326", _pr(uid=None), "id 'null'"),
-    ("0326", _pr(), "0326"), ("3.5", _pr(), "3.5"), ("", _pr(), "number"),
-])
+    ("326", _pr(uid=None), "fields"), ("0326", _pr(), "0326"), ("3.5", _pr(), "3.5"),
+    ("", _pr(), "number")])
 def test_a_pull_request_the_push_cannot_serve_is_refused(
         tmp_path: Path, number: str, pr: dict[str, Any], complaint: str) -> None:
     done, outputs, calls = _read_head(tmp_path, number, pr)
@@ -225,8 +220,7 @@ def test_a_pull_request_the_push_cannot_serve_is_refused(
     assert len(calls) == (number == "326")
 
 
-def _find_run(tmp_path: Path, runs: list[dict[str, Any]],
-              artifacts: dict[str, list[dict[str, Any]]]
+def _find_run(tmp_path: Path, runs: list[dict[str, Any]], artifacts: dict[str, list[dict[str, Any]]]
               ) -> tuple[subprocess.CompletedProcess[str], dict[str, str], list[str]]:
     head = _step("pr", _HEAD)["id"]
     assert {key: _step("pr", _RUN)["env"][key] for key in ("DOCS_HUB_SHA", "DOCS_HUB_BRANCH")} == {
@@ -236,8 +230,7 @@ def _find_run(tmp_path: Path, runs: list[dict[str, Any]],
                         runs, artifacts)
 
 
-def test_the_newest_completed_ci_gate_run_of_the_head_gives_the_measurement(
-        tmp_path: Path) -> None:
+def test_the_newest_completed_ci_gate_run_of_the_head_gives_the_measurement(tmp_path: Path) -> None:
     runs = [_gate_run(11, "2026-12-07T10:00:00Z"), _gate_run(13, "2026-12-07T12:00:00Z"),
             _gate_run(12, "2026-12-07T11:00:00Z"),
             _gate_run(14, "2026-12-07T13:00:00Z", status="in_progress"),
@@ -251,8 +244,7 @@ def test_the_newest_completed_ci_gate_run_of_the_head_gives_the_measurement(
     assert outputs == {"run_id": "13"}
 
 
-@pytest.mark.parametrize("runs, artifacts, complaint", [
-    ([], {}, "no completed ci gate run"),
+@pytest.mark.parametrize("runs, artifacts, complaint", [([], {}, "no completed ci gate run"),
     ([_gate_run(14, "2026-12-07T13:00:00Z", status="in_progress")], {"14": [_artifact()]},
      "no completed ci gate run"),
     ([_gate_run(15, "2026-12-07T14:00:00Z", sha="b" * 40)], {"15": [_artifact()]},
@@ -270,8 +262,7 @@ def test_the_newest_completed_ci_gate_run_of_the_head_gives_the_measurement(
      "carries no unexpired speed-measurement"),
     # The newest run decides even when an older one still holds an artifact.
     ([_gate_run(12, "2026-12-07T11:00:00Z"), _gate_run(13, "2026-12-07T12:00:00Z")],
-     {"12": [_artifact()], "13": []}, "run 13"),
-])
+     {"12": [_artifact()], "13": []}, "run 13")])
 def test_a_head_without_a_measured_ci_gate_run_is_refused(
         tmp_path: Path, runs: list[dict[str, Any]], artifacts: dict[str, list[dict[str, Any]]],
         complaint: str) -> None:

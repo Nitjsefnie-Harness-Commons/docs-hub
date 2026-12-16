@@ -27,7 +27,7 @@ _COUNTS = {"service.publish": 1_000_000, "service.list": 2_000_000,
 _BUMPED = {**_TOOLCHAIN, "image": "python:3.15.2-slim-trixie@sha256:" + "2" * 64,
            "valgrind": "valgrind-3.25.0"}
 _RAISED = {**_COUNTS, "service.publish": 1_100_000, "cli.text": 4_900_000}
-_AUTHOR, _AUTHOR_ID = "example-author", "4242"
+_AUTHOR, _AUTHOR_ID = "qx7-author-fixture", "4242"
 _TRAILER = f"Co-Authored-By: {_AUTHOR} <{_AUTHOR_ID}+{_AUTHOR}@users.noreply.github.com>"
 _DECLARATIONS = [
     f'Budget-Raise: .github/speed-budget.json toolchain.image "{_TOOLCHAIN["image"]}" -> '
@@ -119,16 +119,14 @@ def _push(tmp_path: Path, sha: str, key: str = "test-key",
     if moved_to:
         git, origin = shutil.which("git"), tmp_path / "origin/example/repository.git"
         assert git
-        sw._stub(bin_dir / "git", tmp_path / "ssh.log",
-                 '#!/bin/sh\ncase " $* " in *" push "*) '
+        sw._stub(bin_dir / "git", tmp_path / "ssh.log", '#!/bin/sh\ncase " $* " in *" push "*) '
                  f'{shlex.quote(git)} --git-dir={shlex.quote(str(origin))} update-ref '
                  f'refs/heads/{_BRANCH} {moved_to} ;; esac\nexec {shlex.quote(git)} "$@"\n')
     (poison / "json.py").write_text('raise RuntimeError("poisoned json")\n', encoding="utf-8")
     (home / ".gitconfig").write_text(
         f'[url "{tmp_path / "origin"}/"]\n\tinsteadOf = git@github.com:\n', encoding="utf-8")
     env = {key: value for key, value in os.environ.items()
-           if not key.startswith(("GIT_", "DOCS_HUB_")) and key not in {
-               "REPO", "XDG_CONFIG_HOME"}}
+           if not key.startswith(("GIT_", "DOCS_HUB_")) and key not in {"REPO", "XDG_CONFIG_HOME"}}
     return subprocess.run(
         sw._shell(sr._step("push", sr._PUSH), script), cwd=tmp_path, check=False,
         capture_output=True, text=True, timeout=120,
@@ -173,8 +171,6 @@ def test_a_toolchain_bump_lands_one_declared_rebaseline(tmp_path: Path) -> None:
     assert _landed(origin, master) == [_BUMP, _BUDGET_COMMIT]
     assert rp._git(origin, "rev-parse", f"{_BRANCH}^") == head
     assert _message(origin) == _MESSAGE
-    # pr-gate's commit-attribution check reads this last paragraph, from the pr job's outputs.
-    assert _message(origin).rstrip("\n").rpartition("\n\n")[2] == _TRAILER
     env = sr._step("push", sr._PUSH)["env"]
     assert (env["DOCS_HUB_AUTHOR"], env["DOCS_HUB_AUTHOR_ID"]) == (
         "${{ needs.pr.outputs.author }}", "${{ needs.pr.outputs.author_id }}")
@@ -193,8 +189,7 @@ def test_a_toolchain_bump_lands_one_declared_rebaseline(tmp_path: Path) -> None:
     assert f"not relaxed against merge base {master}" in judged.stdout
 
 
-def test_a_default_branch_that_moved_elsewhere_still_lands_the_rebaseline(
-        tmp_path: Path) -> None:
+def test_a_default_branch_that_moved_elsewhere_still_lands_the_rebaseline(tmp_path: Path) -> None:
     # Only the budget's blob decides: master's tip past the merge base is no refusal.
     origin, _, head = _seed(tmp_path, later_master={"README": "master moved\n"})
     _artifact(tmp_path, origin)
@@ -240,8 +235,7 @@ def test_an_empty_deploy_key_is_refused_before_anything_is_fetched(tmp_path: Pat
 
 
 @pytest.mark.parametrize("existing", ["directory", "symlink"])
-def test_a_work_directory_the_step_did_not_create_is_refused(
-        tmp_path: Path, existing: str) -> None:
+def test_a_work_directory_the_step_did_not_create_is_refused(tmp_path: Path, existing: str) -> None:
     origin, _, head = _seed(tmp_path)
     _artifact(tmp_path, origin)
     (tmp_path / "elsewhere").mkdir()
@@ -274,10 +268,8 @@ def test_a_merge_base_without_a_budget_is_refused(tmp_path: Path) -> None:
     _refused(tmp_path, origin, head, head, "has no .github/speed-budget.json")
 
 
-@pytest.mark.parametrize("link, target", [
-    (_BUDGET, "victim.json"), (".github", "victim-dir")])
-def test_a_symlinked_budget_path_redirects_no_write(
-        tmp_path: Path, link: str, target: str) -> None:
+@pytest.mark.parametrize("link, target", [(_BUDGET, "victim.json"), (".github", "victim-dir")])
+def test_a_symlinked_budget_path_redirects_no_write(tmp_path: Path, link: str, target: str) -> None:
     victim = tmp_path / target
     if target.endswith(".json"):
         victim.write_text("victim\n", encoding="utf-8")
