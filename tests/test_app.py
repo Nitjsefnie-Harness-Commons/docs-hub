@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
 from backend.app import app
-from backend import db, docs_repo, session, storage
+from backend import db, docs_repo, session, storage, views
 
 KEY = {"x-docs-key": "test-api-key"}
 
@@ -197,7 +197,7 @@ def test_static_assets_served_when_authed():
 def test_served_spa_iframe_has_no_same_origin_authority():
     r = _client().get("/app.js", headers=KEY)
     assert r.status_code == 200
-    assert 'sandbox="allow-scripts" allow="clipboard-write"' in r.text
+    assert 'sandbox="allow-scripts allow-downloads" allow="clipboard-write"' in r.text
     assert "allow-same-origin" not in r.text
 
 
@@ -410,7 +410,7 @@ def test_browser_routes_render_markdown_and_escape_html():
     for path in ("/d/md/render", "/d/md/render/v1"):
         r = c.get(path, headers=KEY)
         assert r.status_code == 200
-        assert r.headers.get("content-security-policy") == "sandbox allow-scripts allow-modals"
+        assert r.headers.get("content-security-policy") == views.ARTIFACT_CSP
         assert r.headers["content-type"].startswith("text/html")
         assert "<h1>hello</h1>" in r.text
         assert "<script>" not in r.text
