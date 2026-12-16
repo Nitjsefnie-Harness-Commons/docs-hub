@@ -535,7 +535,8 @@
         3.12
       ],
       "tests/test_ratchet_push_repo.py": [
-        1.18
+        1.18,
+        2.3
       ],
       "tests/test_reaper.py": [
         4.94
