@@ -422,7 +422,7 @@ function renderDocViewer(slug, requestedVersion) {
         </div>
       </div>
       <div class="artifact-frame">
-        <iframe id="artifact" sandbox="allow-scripts" allow="clipboard-write" src="/d/${esc(apiSlug(slug))}/v${v.version}"></iframe>
+        <iframe id="artifact" sandbox="allow-scripts allow-downloads" allow="clipboard-write" src="/d/${esc(apiSlug(slug))}/v${v.version}"></iframe>
       </div>
     </div>
   `;

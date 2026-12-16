@@ -12,7 +12,7 @@ from backend.workers import run_db
 
 router = APIRouter()
 
-ARTIFACT_CSP = "sandbox allow-scripts allow-modals"
+ARTIFACT_CSP = "sandbox allow-scripts allow-modals allow-downloads"
 
 _PUBLIC_DIR = Path(__file__).resolve().parent.parent / "public"
 
