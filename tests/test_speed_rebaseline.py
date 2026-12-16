@@ -191,7 +191,7 @@ def _read_head(tmp_path: Path, number: str, pr: dict[str, Any]
                                           "DOCS_HUB_DEFAULT_BRANCH": "master"}, [], {}, pr)
 
 
-@pytest.mark.parametrize("login", ["qx7-fixture-b2", "dependabot[bot]"])
+@pytest.mark.parametrize("login", ["qx7-fixture-b2", "dependabot[bot]", "qx7-", "qx7--b"])
 def test_an_open_same_repository_pull_request_gives_its_head(tmp_path: Path, login: str) -> None:
     done, outputs, calls = _read_head(tmp_path, "326", _pr(login=login))
     assert done.returncode == 0, done.stdout + done.stderr
@@ -205,8 +205,7 @@ def test_an_open_same_repository_pull_request_gives_its_head(tmp_path: Path, log
     ("326", _pr(sha="a" * 39), "a" * 39), ("326", _pr(sha="a" * 41), "a" * 41),
     ("326", _pr(ref="feature..x"), "feature..x"), ("326", _pr(ref="master"), "master"),
     ("326", _pr(ref="two\nlines"), "fields"), ("326", _pr(login=None), "fields"),
-    *[("326", _pr(login=bad), f"login '{bad}'")
-      for bad in ("-lead", "trail-", "a--b", "two words", "[bot]", "a[bot]x", "")],
+    *[("326", _pr(login=bad), f"login '{bad}'") for bad in ("-a", "a b", "[bot]", "a[bot]x", "")],
     *[("326", _pr(uid=bad), f"id '{bad}'") for bad in (0, "012", -1, 1.5)],
     ("326", _pr(uid=None), "fields"), ("0326", _pr(), "0326"), ("3.5", _pr(), "3.5"),
     ("", _pr(), "number")])
