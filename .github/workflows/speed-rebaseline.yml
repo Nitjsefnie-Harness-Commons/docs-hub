@@ -29,6 +29,8 @@ jobs:
     outputs:
       sha: ${{ steps.head.outputs.sha }}
       branch: ${{ steps.head.outputs.branch }}
+      author: ${{ steps.head.outputs.author }}
+      author_id: ${{ steps.head.outputs.author_id }}
       run_id: ${{ steps.run.outputs.run_id }}
     steps:
       - name: Read the pull request's head
@@ -42,13 +44,14 @@ jobs:
           case "$DOCS_HUB_PR" in
             ''|0*|*[!0123456789]*) echo "pr '$DOCS_HUB_PR' is not a pull request number" >&2; exit 1 ;;
           esac
-          answer="$(gh api "repos/$DOCS_HUB_REPO/pulls/$DOCS_HUB_PR" --jq '.state, .head.repo.full_name, .head.sha, .head.ref')"
+          answer="$(gh api "repos/$DOCS_HUB_REPO/pulls/$DOCS_HUB_PR" --jq '.state, .head.repo.full_name, .head.sha, .head.ref, .user.login, .user.id')"
           mapfile -t fields <<< "$answer"
-          if [ "${#fields[@]}" -ne 4 ]; then
-            echo "pull request #$DOCS_HUB_PR read as ${#fields[@]} lines, not the 4 fields asked for" >&2
+          if [ "${#fields[@]}" -ne 6 ]; then
+            echo "pull request #$DOCS_HUB_PR read as ${#fields[@]} lines, not the 6 fields asked for" >&2
             exit 1
           fi
           state="${fields[0]}" repo="${fields[1]}" sha="${fields[2]}" branch="${fields[3]}"
+          author="${fields[4]}" author_id="${fields[5]}"
           refuse() { echo "pull request #$DOCS_HUB_PR: $*" >&2; exit 1; }
           [ "$state" = open ] || refuse "it is $state, not open"
           # The deploy key pushes to this repository's branches alone.
@@ -57,8 +60,21 @@ jobs:
           [ "${#sha}" -eq 40 ] || refuse "head sha '$sha' is not a full commit id"
           git check-ref-format --branch "$branch" > /dev/null || refuse "head '$branch' is no branch name"
           [ "$branch" != "$DOCS_HUB_DEFAULT_BRANCH" ] || refuse "its head is $branch, the default branch"
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          # The login and id go into the commit message: a login (an app's ends in [bot]) of letters,
+          # digits and single inner hyphens, and a positive id without a leading zero.
+          name="${author%\[bot\]}"
+          case "$name" in
+            ''|-*|*-|*--*|*[!A-Za-z0-9-]*) refuse "author login '$author' does not read as a GitHub login" ;;
+          esac
+          case "$author_id" in
+            ''|0*|*[!0123456789]*) refuse "author id '$author_id' is not a GitHub account id" ;;
+          esac
+          {
+            echo "sha=$sha"
+            echo "branch=$branch"
+            echo "author=$author"
+            echo "author_id=$author_id"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Find the pull request's speed measurement
         id: run
@@ -126,6 +142,8 @@ jobs:
           DOCS_HUB_REPO: ${{ github.repository }}
           DOCS_HUB_BRANCH: ${{ needs.pr.outputs.branch }}
           DOCS_HUB_SHA: ${{ needs.pr.outputs.sha }}
+          DOCS_HUB_AUTHOR: ${{ needs.pr.outputs.author }}
+          DOCS_HUB_AUTHOR_ID: ${{ needs.pr.outputs.author_id }}
           DOCS_HUB_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           DOCS_HUB_DATA: ${{ steps.data.outputs.dir }}
           DOCS_HUB_TRUSTED: ${{ github.workspace }}/trusted
@@ -196,8 +214,11 @@ jobs:
           GIT_INDEX_FILE="$work/index" git -C "$repo" read-tree "$head"
           GIT_INDEX_FILE="$work/index" git -C "$repo" update-index --cacheinfo "100644,$blob,$budget"
           tree="$(GIT_INDEX_FILE="$work/index" git -C "$repo" write-tree)"
-          printf '%s\n\n%s\n' 'chore(speed): rebaseline the speed budget for the new toolchain' \
-            "$declarations" > "$work/message"
+          # pr-gate's commit-attribution check admits this bot commit on the author's pull request
+          # through a last-paragraph Co-Authored-By naming them at their no-reply address.
+          printf '%s\n\n%s\n\nCo-Authored-By: %s <%s+%s@users.noreply.github.com>\n' \
+            'chore(speed): rebaseline the speed budget for the new toolchain' "$declarations" \
+            "$DOCS_HUB_AUTHOR" "$DOCS_HUB_AUTHOR_ID" "$DOCS_HUB_AUTHOR" > "$work/message"
           git -C "$repo" config user.name 'github-actions[bot]'
           git -C "$repo" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           commit="$(git -C "$repo" commit-tree "$tree" -p "$head" -F "$work/message")"

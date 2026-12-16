@@ -54,10 +54,11 @@ def test_the_push_job_is_top_level_in_the_master_push_environment() -> None:
     assert rc._needs(jobs["push"]) == {"pr"}
     assert jobs["pr"]["permissions"] == {"actions": "read", "pull-requests": "read"}
     assert jobs["push"]["permissions"] == {"actions": "read", "contents": "read"}
+    head, run = _step("pr", _HEAD)["id"], _step("pr", _RUN)["id"]
     assert jobs["pr"]["outputs"] == {
-        "sha": f"${{{{ steps.{_step('pr', _HEAD)['id']}.outputs.sha }}}}",
-        "branch": f"${{{{ steps.{_step('pr', _HEAD)['id']}.outputs.branch }}}}",
-        "run_id": f"${{{{ steps.{_step('pr', _RUN)['id']}.outputs.run_id }}}}"}
+        key: f"${{{{ steps.{step}.outputs.{key} }}}}" for key, step in (
+            ("sha", head), ("branch", head), ("author", head), ("author_id", head),
+            ("run_id", run))}
 
 
 def test_the_push_job_runs_scripts_from_its_one_checkout() -> None:
@@ -155,8 +156,9 @@ sys.exit(subprocess.run(["jq", "-r", jq], input=json.dumps(answer), text=True,
 
 
 def _pr(state: str = "open", repo: str | None = "example/repository", sha: str = _SHA,
-        ref: str = _BRANCH) -> dict[str, Any]:
-    return {"state": state, "head": {"repo": repo and {"full_name": repo}, "sha": sha, "ref": ref}}
+        ref: str = _BRANCH, login: Any = "example-author", uid: Any = 4242) -> dict[str, Any]:
+    return {"state": state, "head": {"repo": repo and {"full_name": repo}, "sha": sha, "ref": ref},
+            "user": {"login": login, "id": uid}}
 
 
 def _gate_run(run_id: int, created: str, sha: str = _SHA, event: str = "pull_request",
@@ -190,10 +192,11 @@ def _read_head(tmp_path: Path, number: str, pr: dict[str, Any]
                                           "DOCS_HUB_DEFAULT_BRANCH": "master"}, [], {}, pr)
 
 
-def test_an_open_same_repository_pull_request_gives_its_head(tmp_path: Path) -> None:
-    done, outputs, calls = _read_head(tmp_path, "326", _pr())
+@pytest.mark.parametrize("login", ["a1-b2", "dependabot[bot]"])
+def test_an_open_same_repository_pull_request_gives_its_head(tmp_path: Path, login: str) -> None:
+    done, outputs, calls = _read_head(tmp_path, "326", _pr(login=login))
     assert done.returncode == 0, done.stdout + done.stderr
-    assert outputs == {"sha": _SHA, "branch": _BRANCH}
+    assert outputs == {"sha": _SHA, "branch": _BRANCH, "author": login, "author_id": "4242"}
     assert len(calls) == 1
 
 
@@ -206,6 +209,10 @@ def test_an_open_same_repository_pull_request_gives_its_head(tmp_path: Path) -> 
     ("326", _pr(ref="feature..x"), "feature..x"),
     ("326", _pr(ref="master"), "master"),
     ("326", _pr(ref="two\nlines"), "fields"),
+    *[("326", _pr(login=bad), f"login '{bad}'")
+      for bad in ("-lead", "trail-", "a--b", "two words", "[bot]", "a[bot]x", "")],
+    *[("326", _pr(uid=bad), f"id '{bad}'") for bad in (0, "012", -1, 1.5)],
+    ("326", _pr(uid=None), "id 'null'"),
     ("0326", _pr(), "0326"), ("3.5", _pr(), "3.5"), ("", _pr(), "number"),
 ])
 def test_a_pull_request_the_push_cannot_serve_is_refused(
