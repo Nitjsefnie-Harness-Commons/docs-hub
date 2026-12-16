@@ -239,18 +239,18 @@ request's tree: it compares budget blob ids only and builds its commit with
 git plumbing. It pushes one `github-actions[bot]` commit,
 `chore(speed): rebaseline the speed budget for the new toolchain`, that
 changes the budget alone, as a regular file, with the printed
-`Budget-Raise:` lines as its body followed by a last paragraph holding one
-`Co-Authored-By:` trailer naming the pull request's author at their GitHub
-no-reply address (`<id>+<login>@users.noreply.github.com`), so the `pr gate`
-commit-attribution check admits the commit on that author's pull request,
-and never force-pushes, so a branch
-that moved after its fetch rejects the push. Besides a failed API or git
-call, it refuses a `pr` input that is not a pull request number; a pull
-request that is not open, whose head is in a fork or is the default
-branch, or whose head does not read as a full commit id and a branch
-name; an author that does not read as a GitHub login (an app's ends in
-`[bot]`) and a numeric account id; a head with no completed `ci gate` run from this repository and
-that branch, or whose newest such run carries no unexpired
+`Budget-Raise:` lines as its body followed by a last paragraph holding
+one `Co-Authored-By:` trailer naming the pull request's author at their
+GitHub no-reply address (`<id>+<login>@users.noreply.github.com`), so the
+`pr gate` commit-attribution check admits the commit on that author's
+pull request, and never force-pushes, so a branch that moved after its
+fetch rejects the push. Besides a failed API or git call, it refuses a
+`pr` input that is not a pull request number; a pull request that is not
+open, whose head is in a fork or is the default branch, or whose head
+does not read as a full commit id and a branch name; an author that does
+not read as a GitHub login (an app's ends in `[bot]`) and a numeric
+account id; a head with no completed `ci gate` run from this repository
+and that branch, or whose newest such run carries no unexpired
 `speed-measurement` artifact; an artifact or work directory that already
 exists on the runner; an empty deploy key; a branch that moved after the
 dispatch read its head (dispatch again); a merge base with `master` that
