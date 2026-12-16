@@ -27,6 +27,8 @@ _COUNTS = {"service.publish": 1_000_000, "service.list": 2_000_000,
 _BUMPED = {**_TOOLCHAIN, "image": "python:3.15.2-slim-trixie@sha256:" + "2" * 64,
            "valgrind": "valgrind-3.25.0"}
 _RAISED = {**_COUNTS, "service.publish": 1_100_000, "cli.text": 4_900_000}
+_AUTHOR, _AUTHOR_ID = "example-author", "4242"
+_TRAILER = f"Co-Authored-By: {_AUTHOR} <{_AUTHOR_ID}+{_AUTHOR}@users.noreply.github.com>"
 _DECLARATIONS = [
     f'Budget-Raise: .github/speed-budget.json toolchain.image "{_TOOLCHAIN["image"]}" -> '
     f'"{_BUMPED["image"]}"',
@@ -135,6 +137,7 @@ def _push(tmp_path: Path, sha: str, key: str = "test-key",
              "PYTHONPATH": str(poison), "DOCS_HUB_MASTER_PUSH_DEPLOY_KEY": key,
              "DOCS_HUB_REPO": "example/repository", "DOCS_HUB_BRANCH": _BRANCH,
              "DOCS_HUB_SHA": sha, "DOCS_HUB_DEFAULT_BRANCH": "master",
+             "DOCS_HUB_AUTHOR": _AUTHOR, "DOCS_HUB_AUTHOR_ID": _AUTHOR_ID,
              "DOCS_HUB_DATA": str(tmp_path / "data"), "DOCS_HUB_TRUSTED": str(rc._REPO)})
 
 
@@ -159,6 +162,7 @@ def _pr_files_written(tmp_path: Path) -> list[Path]:
 
 _BUDGET_COMMIT = ("chore(speed): rebaseline the speed budget for the new toolchain", [_BUDGET])
 _BUMP = ("bump the speed image", ["docker/speed/Dockerfile"])
+_MESSAGE = "\n".join([_BUDGET_COMMIT[0], "", *_DECLARATIONS, "", _TRAILER]) + "\n"
 
 
 def test_a_toolchain_bump_lands_one_declared_rebaseline(tmp_path: Path) -> None:
@@ -168,7 +172,12 @@ def test_a_toolchain_bump_lands_one_declared_rebaseline(tmp_path: Path) -> None:
     assert done.returncode == 0, done.stdout + done.stderr
     assert _landed(origin, master) == [_BUMP, _BUDGET_COMMIT]
     assert rp._git(origin, "rev-parse", f"{_BRANCH}^") == head
-    assert _message(origin) == "\n".join([_BUDGET_COMMIT[0], "", *_DECLARATIONS]) + "\n"
+    assert _message(origin) == _MESSAGE
+    # pr-gate's commit-attribution check reads this last paragraph, from the pr job's outputs.
+    assert _message(origin).rstrip("\n").rpartition("\n\n")[2] == _TRAILER
+    env = sr._step("push", sr._PUSH)["env"]
+    assert (env["DOCS_HUB_AUTHOR"], env["DOCS_HUB_AUTHOR_ID"]) == (
+        "${{ needs.pr.outputs.author }}", "${{ needs.pr.outputs.author_id }}")
     assert rp._git(origin, "log", "-1", "--format=%an <%ae>", _BRANCH) == (
         "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>")
     assert rp._git(origin, "show", f"{_BRANCH}:{_BUDGET}") + "\n" == _budget(_BUMPED, _RAISED)
@@ -192,7 +201,7 @@ def test_a_default_branch_that_moved_elsewhere_still_lands_the_rebaseline(
     done = _push(tmp_path, head)
     assert done.returncode == 0, done.stdout + done.stderr
     assert rp._git(origin, "rev-parse", f"{_BRANCH}^") == head
-    assert _message(origin) == "\n".join([_BUDGET_COMMIT[0], "", *_DECLARATIONS]) + "\n"
+    assert _message(origin) == _MESSAGE
     assert rp._git(origin, "show", f"{_BRANCH}:{_BUDGET}") + "\n" == _budget(_BUMPED, _RAISED)
 
 
