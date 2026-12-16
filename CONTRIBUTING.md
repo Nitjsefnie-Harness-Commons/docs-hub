@@ -317,11 +317,12 @@ requires a force-with-lease push against the fetched pull request head.
 If both rebaseline commits are kept instead, put any missing window net
 declaration lines into the message of the second rebaseline commit (a
 commit that changes the budget; the line in an empty commit does not
-count), and, when that commit is the workflow's, above its final
-`Co-Authored-By:` paragraph, which must stay last for `pr gate` to admit
-the commit; the gate names each missing one. `@dependabot recreate`, or a
-superseding Dependabot pull request, drops the commit, and it is redone
-by a new dispatch or from the new run's artifact.
+count), and the speed gate names each missing one; when that commit is
+the workflow's, put them above its final `Co-Authored-By:` paragraph,
+which must stay last for `pr gate` to admit the commit.
+`@dependabot recreate`, or a superseding Dependabot pull request, drops
+the commit, and it is redone by a new dispatch or from the new run's
+artifact.
 
 The speed job runs in a container from the image `docker/speed/Dockerfile`
 pins by digest, and installs valgrind and `libc6-dbg` at exact versions from
