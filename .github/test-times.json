@@ -557,7 +557,8 @@
         0.01
       ],
       "tests/test_secrecy_check.py": [
-        0.79
+        0.79,
+        2.69
       ],
       "tests/test_session.py": [
         0.04
