@@ -328,12 +328,14 @@ The speed job runs in a container from the image `docker/speed/Dockerfile`
 pins by digest, and installs valgrind and `libc6-dbg` at exact versions from
 snapshot.debian.org sources at that image's build timestamp, plus, when the
 image's build took a newer `libc6`, the later snapshot that first carried
-`libc6-dbg` at that version (the install step derives the timestamps and
-both versions from the image itself through `scripts/ci/speed_pins.py`, so
-none is committed); the counts depend on that image, so a count taken outside it does not compare
-with CI's. To measure in that image, put the `run` lines of the speed job's
-install, virtualenv and measure steps into `steps.sh` in an empty directory
-`out/`, and run them in the image beside a Postgres reachable as `postgres`:
+`libc6-dbg` at that version. The install step derives all of them through
+`scripts/ci/speed_pins.py`, so none is committed: the build timestamp and
+both versions from the image itself, and the later snapshot from
+snapshot.debian.org, asked about the image's own `libc6`. The counts depend
+on that image, so a count taken outside it does not compare with CI's. To
+measure in that image, put the `run` lines of the speed job's install,
+virtualenv and measure steps into `steps.sh` in an empty directory `out/`,
+and run them in the image beside a Postgres reachable as `postgres`:
 
 ```bash
 image="$(sed -n 's/\r$//; s/^FROM //p' docker/speed/Dockerfile)"
