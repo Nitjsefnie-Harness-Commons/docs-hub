@@ -593,7 +593,8 @@
       "tests/test_speed_rebaseline.py": [
         3.2,
         4.79,
-        6.58
+        6.58,
+        10.52
       ],
       "tests/test_speed_rebaseline_push.py": [
         6.53,
@@ -775,7 +776,8 @@
       ],
       "tests/test_speed_workflow.py": [
         1.3,
-        4.4
+        4.4,
+        5.54
       ],
       "tests/test_storage.py": [
         0.15
@@ -1202,7 +1204,8 @@
         0.0
       ],
       "tests/test_speed_pins.py": [
-        0.06
+        0.06,
+        1.08
       ],
       "tests/test_speed_rebaseline.py": [
         0.0
