@@ -15,11 +15,17 @@ import test_release_chain as rc
 import test_speed_workflow as sw
 
 _HEAD = "Read the pull request's head"
+_DONE = "Recognize a head that already is the rebaseline"
 _RUN = "Find the pull request's speed measurement"
 _DATA = "Make a fresh directory for the artifact"
 _PUSH = "Push the rebaseline to the pull request branch"
 _BRANCH = "dependabot/docker/docker/speed/python-3.15.2"
 _SHA = "a" * 40
+_PARENT = "b" * 40
+_BOT = "github-actions[bot]"
+_BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
+_SUBJECT = "chore(speed): rebaseline the speed budget for the new toolchain"
+_BUDGET = ".github/speed-budget.json"
 
 
 def _workflow() -> dict[str, Any]:
@@ -52,13 +58,14 @@ def test_the_push_job_is_top_level_in_the_master_push_environment() -> None:
     assert set(jobs) == {"pr", "push"}
     assert jobs["push"]["environment"] == "master-push" and "environment" not in jobs["pr"]
     assert rc._needs(jobs["push"]) == {"pr"}
-    assert jobs["pr"]["permissions"] == {"actions": "read", "pull-requests": "read"}
+    assert jobs["pr"]["permissions"] == {
+        "actions": "read", "contents": "read", "pull-requests": "read"}
     assert jobs["push"]["permissions"] == {"actions": "read", "contents": "read"}
     head, run = _step("pr", _HEAD)["id"], _step("pr", _RUN)["id"]
     assert jobs["pr"]["outputs"] == {
         key: f"${{{{ steps.{step}.outputs.{key} }}}}" for key, step in (
             ("sha", head), ("branch", head), ("author", head), ("author_id", head),
-            ("run_id", run))}
+            ("run_id", run), ("rebaselined", _step("pr", _DONE)["id"]))}
 
 
 def test_the_push_job_runs_scripts_from_its_one_checkout() -> None:
@@ -134,6 +141,8 @@ url = urlsplit(paths[0])
 query, repo = dict(parse_qsl(url.query)), "repos/example/repository/"
 if url.path == repo + "pulls/326" and not query:
     answer = json.loads(os.environ["STUB_PR"])
+elif url.path == repo + "commits/" + os.environ["STUB_COMMIT_SHA"] and not query:
+    answer = json.loads(os.environ["STUB_COMMIT"])
 elif url.path == repo + "actions/workflows/ci-gate.yml/runs" and set(query) <= {
         "event", "status", "head_sha", "per_page"}:
     runs = [run for run in json.loads(os.environ["STUB_RUNS"])
@@ -171,15 +180,28 @@ def _artifact(name: str = "speed-measurement", expired: bool = False) -> dict[st
     return {"name": name, "expired": expired}
 
 
+def _commit(parents: tuple[str, ...] = (_PARENT,), author: tuple[str, str] = (_BOT, _BOT_EMAIL),
+            committer: tuple[str, str] = (_BOT, _BOT_EMAIL), subject: str = _SUBJECT,
+            files: tuple[str, ...] = (_BUDGET,)) -> dict[str, Any]:
+    """The commits API's answer; the message has a body and a trailer, as the push's does."""
+    return {"sha": _SHA, "parents": [{"sha": parent} for parent in parents],
+            "commit": {"author": {"name": author[0], "email": author[1]},
+                       "committer": {"name": committer[0], "email": committer[1]},
+                       "message": f"{subject}\n\nBudget-Raise: x\n\nCo-Authored-By: a <1+a@x>\n"},
+            "files": [{"filename": name} for name in files]}
+
+
 def _run_pr_step(tmp_path: Path, name: str, env: dict[str, str], runs: list[dict[str, Any]],
-                 artifacts: dict[str, list[dict[str, Any]]], pr: dict[str, Any] | None = None
+                 artifacts: dict[str, list[dict[str, Any]]], pr: dict[str, Any] | None = None,
+                 commit: dict[str, Any] | None = None
                  ) -> tuple[subprocess.CompletedProcess[str], dict[str, str], list[str]]:
     runner, log = tmp_path / "runner", tmp_path / "gh.log"
     sw._stub(tmp_path / "bin/gh", log, _GH)
     runner.mkdir()
     done = sw._run_step(_step("pr", name), tmp_path, runner, {
         "GH_TOKEN": "t", "DOCS_HUB_REPO": "example/repository", "STUB_LOG": str(log),
-        "STUB_PR": json.dumps(pr or _pr()), "STUB_RUNS": json.dumps(runs),
+        "STUB_PR": json.dumps(pr or _pr()), "STUB_COMMIT_SHA": _SHA,
+        "STUB_COMMIT": json.dumps(commit or _commit()), "STUB_RUNS": json.dumps(runs),
         "STUB_ARTIFACTS": json.dumps(artifacts), **env}, tmp_path / "bin")
     calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
     return done, sw._outputs(runner), calls
@@ -217,6 +239,71 @@ def test_a_pull_request_the_push_cannot_serve_is_refused(
     assert not outputs
     # A malformed number is refused before any API call.
     assert len(calls) == (number == "326")
+
+
+def _recognize(tmp_path: Path, commit: dict[str, Any]
+               ) -> tuple[subprocess.CompletedProcess[str], dict[str, str], list[str]]:
+    head = _step("pr", _HEAD)["id"]
+    assert {key: _step("pr", _DONE)["env"][key] for key in ("DOCS_HUB_SHA", "DOCS_HUB_PR")} == {
+        "DOCS_HUB_SHA": f"${{{{ steps.{head}.outputs.sha }}}}",
+        "DOCS_HUB_PR": "${{ inputs.pr }}"}
+    return _run_pr_step(tmp_path, _DONE, {"DOCS_HUB_SHA": _SHA, "DOCS_HUB_PR": "326"}, [], {},
+                        commit=commit)
+
+
+def test_the_workflows_own_rebaseline_commit_is_recognized_and_nothing_is_pushed(
+        tmp_path: Path) -> None:
+    done, outputs, calls = _recognize(tmp_path, _commit())
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert outputs == {"rebaselined": "true"}
+    assert done.stdout.splitlines() == [
+        f"::notice::pull request #326 is already rebaselined (its head {_SHA} is this workflow's "
+        f"rebaseline commit on {_PARENT}): there is nothing to push"]
+    # The filter spans lines, so the log holds more than the one call's line.
+    assert calls[0].startswith(
+        f"api -H Cache-Control: no-cache repos/example/repository/commits/{_SHA} --jq ")
+
+
+@pytest.mark.parametrize("commit", [
+    _commit(parents=(_PARENT, "c" * 40)), _commit(parents=()),
+    _commit(author=("someone", _BOT_EMAIL)), _commit(author=(_BOT, "someone@example.com")),
+    _commit(committer=("someone", _BOT_EMAIL)), _commit(committer=(_BOT, "someone@example.com")),
+    _commit(subject=_SUBJECT + " again"), _commit(subject="fix: " + _SUBJECT),
+    _commit(files=(_BUDGET, "README.md")), _commit(files=("README.md",)), _commit(files=())])
+def test_any_other_head_is_not_taken_for_the_rebaseline(
+        tmp_path: Path, commit: dict[str, Any]) -> None:
+    done, outputs, _ = _recognize(tmp_path, commit)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert outputs == {"rebaselined": "false"}
+    assert "::notice" not in done.stdout
+
+
+@pytest.mark.parametrize("commit", [_commit(parents=("not-a-sha",)), _commit(parents=("B" * 40,)),
+                                    _commit(parents=("b" * 39,))])
+def test_a_parent_that_is_no_full_commit_id_fails_before_the_notice(
+        tmp_path: Path, commit: dict[str, Any]) -> None:
+    done, outputs, _ = _recognize(tmp_path, commit)
+    assert done.returncode != 0 and "parent" in done.stderr, done.stderr
+    assert "::notice" not in done.stdout and not outputs
+
+
+def test_a_failed_commit_read_fails_the_step(tmp_path: Path) -> None:
+    runner = tmp_path / "runner"
+    runner.mkdir()
+    sw._stub(tmp_path / "bin/gh", tmp_path / "gh.log", "#!/bin/sh\nexit 1\n")
+    done = sw._run_step(_step("pr", _DONE), tmp_path, runner, {
+        "GH_TOKEN": "t", "DOCS_HUB_REPO": "example/repository", "DOCS_HUB_SHA": _SHA,
+        "DOCS_HUB_PR": "326"}, tmp_path / "bin")
+    assert done.returncode != 0 and not sw._outputs(runner)
+
+
+def test_a_rebaselined_head_skips_the_measurement_and_the_push() -> None:
+    rebaselined = f"steps.{_step('pr', _DONE)['id']}.outputs.rebaselined"
+    jobs = _workflow()["jobs"]
+    assert [step["name"] for step in jobs["pr"]["steps"]] == [_HEAD, _DONE, _RUN]
+    assert sw._expression(_step("pr", _RUN)["if"]) == f"{rebaselined} != 'true'"
+    assert jobs["pr"]["outputs"]["rebaselined"] == f"${{{{ {rebaselined} }}}}"
+    assert sw._expression(jobs["push"]["if"]) == "needs.pr.outputs.rebaselined != 'true'"
 
 
 def _find_run(tmp_path: Path, runs: list[dict[str, Any]], artifacts: dict[str, list[dict[str, Any]]]
