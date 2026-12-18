@@ -2,9 +2,14 @@
 # pylint: disable=protected-access  # Shares the speed gate suite's loader and repo root.
 from __future__ import annotations
 
+import email.message
+import http.client
+import io
+import json
 import os
 import subprocess
 import sys
+import urllib.error
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
@@ -92,6 +97,52 @@ def test_sources_need_a_snapshot(run: Run) -> None:
     assert refused.value.code == 2
 
 
+# Where libc6-dbg 2.41-12+deb13u6 first appeared, after an image snapshot of 20261123T000000Z.
+SECURITY_U6 = "debian-security/20261208T173612Z"
+SECURITY_STANZA = """
+Types: deb
+URIs: https://snapshot.debian.org/archive/debian-security/20261208T173612Z
+Suites: trixie-security
+Components: main
+Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
+Check-Valid-Until: no
+"""
+_DEBIAN_STANZA = """
+Types: deb
+URIs: https://snapshot.debian.org/archive/debian/20261214T144816Z
+Suites: trixie trixie-updates
+Components: main
+Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
+Check-Valid-Until: no
+"""
+
+
+@pytest.mark.parametrize("archive", ["debian", "debian-security"])
+@pytest.mark.parametrize("stamp", [_SNAPSHOT, "20261110T120000Z", "20251231T235959Z"])
+def test_a_libc6_dbg_the_image_snapshot_already_carries_leaves_the_sources_unchanged(
+        run: Run, archive: str, stamp: str) -> None:
+    assert run("sources", "--snapshot", _SNAPSHOT, "--first-seen", f"{archive}/{stamp}") == (
+        0, _HEREDOC, "")
+
+
+@pytest.mark.parametrize("seen, stanza", [
+    (SECURITY_U6, SECURITY_STANZA), ("debian/20261214T144816Z", _DEBIAN_STANZA)])
+def test_a_later_libc6_dbg_adds_its_archive_at_the_snapshot_that_first_carried_it(
+        run: Run, seen: str, stanza: str) -> None:
+    assert run("sources", "--snapshot", _SNAPSHOT, "--first-seen", seen) == (
+        0, _HEREDOC + stanza, "")
+
+
+@pytest.mark.parametrize("seen", [
+    "debian-ports/20261208T173612Z", "debian-security/latest", "debian-security",
+    "20261208T173612Z", "", "debian-security/20261208T173612Z/", "/20261208T173612Z",
+    "debian-security/20261208T173612Z\n"])
+def test_a_first_seen_that_is_no_archive_snapshot_is_refused(run: Run, seen: str) -> None:
+    code, out, err = run("sources", "--snapshot", _SNAPSHOT, "--first-seen", seen)
+    assert (code, out) == (1, "")
+    assert err.startswith("speed-pins: --first-seen ") and repr(seen) in err, err
+
+
 def _image_sources(debian: str = _SNAPSHOT, security: str = _SNAPSHOT,
                    scheme: str = "http") -> str:
     text = _IMAGE_SOURCES.format(debian=debian, security=security)
@@ -133,11 +184,18 @@ def test_an_unreadable_image_sources_file_is_refused(run: Run, tmp_path: Path) -
 # than C, whose output the helper could not read.
 _DPKG_QUERY = r"""#!/bin/sh
 case "$*" in
-  '-W -f=${Version} libc6'|'-W -f ${Version} libc6'|'-W --showformat=${Version} libc6') ;;
+  '-W -f=${Version} libc6'|'-W -f ${Version} libc6'|'-W --showformat=${Version} libc6')
+    printf '%s' "$STUB_LIBC6" ;;
+  '-W -f=${source:Package} ${source:Version} ${Version} libc6')
+    printf '%s' "$STUB_LIBC6_SOURCE" ;;
   *) echo "stub dpkg-query: unmodelled: $*" >&2; exit 99 ;;
 esac
-printf '%s' "$STUB_LIBC6"
 exit "${STUB_DPKG_EXIT:-0}"
+"""
+_DPKG = r"""#!/bin/sh
+[ "$*" = --print-architecture ] || { echo "stub dpkg: unmodelled: $*" >&2; exit 99; }
+printf '%s\n' "$STUB_ARCH"
+exit "${STUB_ARCH_EXIT:-0}"
 """
 _APT_CACHE = r"""#!/bin/sh
 case "$*" in
@@ -153,14 +211,17 @@ TODAY = {"libc6": "2.41-12+deb13u5", "valgrind": "1:3.24.0-3", "libc6-dbg": "2.4
 
 def apt_stubs(bin_dir: Path) -> None:
     bin_dir.mkdir(parents=True, exist_ok=True)
-    for name, body in (("dpkg-query", _DPKG_QUERY), ("apt-cache", _APT_CACHE)):
+    for name, body in (("dpkg-query", _DPKG_QUERY), ("dpkg", _DPKG), ("apt-cache", _APT_CACHE)):
         (bin_dir / name).write_text(body, encoding="utf-8", newline="\n")
         (bin_dir / name).chmod(0o755)
 
 
 def stub_env(libc6: str = TODAY["libc6"], valgrind: str | None = TODAY["valgrind"],
              libc6_dbg: str | None = TODAY["libc6-dbg"], *, reverse: bool = False,
-             dpkg_exit: int = 0, apt_exit: int = 0) -> dict[str, str]:
+             dpkg_exit: int = 0, apt_exit: int = 0, source: str | None = None,
+             arch: str = "amd64", arch_exit: int = 0) -> dict[str, str]:
+    # `source` is dpkg-query's "${source:Package} ${source:Version} ${Version}" for libc6.
+    source = f"glibc {libc6} {libc6}" if source is None else source
     # A package whose candidate is None gets no block, as an uncached name does.
     blocks = [f"{name}:\n  Installed: (none)\n  Candidate: {candidate}\n  Version table:\n"
               f" *** {candidate} 500\n        500 https://snapshot.debian.org/archive/debian/"
@@ -168,7 +229,8 @@ def stub_env(libc6: str = TODAY["libc6"], valgrind: str | None = TODAY["valgrind
               for name, candidate in (("valgrind", valgrind), ("libc6-dbg", libc6_dbg))
               if candidate is not None]
     return {"STUB_LIBC6": libc6, "STUB_POLICY": "".join(blocks[::-1] if reverse else blocks),
-            "STUB_DPKG_EXIT": str(dpkg_exit), "STUB_APT_EXIT": str(apt_exit)}
+            "STUB_DPKG_EXIT": str(dpkg_exit), "STUB_APT_EXIT": str(apt_exit),
+            "STUB_LIBC6_SOURCE": source, "STUB_ARCH": arch, "STUB_ARCH_EXIT": str(arch_exit)}
 
 
 @pytest.fixture(name="apt")
@@ -244,3 +306,152 @@ def test_packages_refuse_a_missing_tool(
     code, out, err = run("packages")
     assert (code, out) == (1, "")
     assert f"cannot run {tool}" in err, err
+
+
+_MR_U6 = ("https://snapshot.debian.org/mr/package/glibc/2.41-12%2Bdeb13u6/binfiles/libc6-dbg/"
+          "2.41-12%2Bdeb13u6?fileinfo=1")
+_U6 = "2.41-12+deb13u6"
+Asked = list[tuple[str, object]]
+
+
+def _mr_answer(**files: list[tuple[object, object]]) -> dict[str, object]:
+    # The mr binfiles shape: one file per architecture, listed under each archive it is in.
+    return {"package": "glibc", "binary": "libc6-dbg",
+            "result": [{"architecture": arch, "hash": f"hash-{arch}"} for arch in files],
+            "fileinfo": {f"hash-{arch}": [
+                {"archive_name": archive, "first_seen": seen, "name": f"libc6-dbg_{arch}.deb",
+                 "path": "/pool/main/g/glibc", "size": 1} for archive, seen in entries]
+                for arch, entries in files.items()}}
+
+
+_U6_ANSWER = _mr_answer(amd64=[("debian-security", "20261208T173612Z"),
+                               ("debian", "20261214T144816Z")],
+                        arm64=[("debian", "20261201T000000Z")])
+
+
+@pytest.fixture(name="mr")
+def _mr(speed_pins: ModuleType, monkeypatch: pytest.MonkeyPatch) -> Callable[[object], Asked]:
+    # Stands in for snapshot.debian.org: answers JSON, raw bytes, or raises the given error.
+    def answer(body: object) -> Asked:
+        asked: Asked = []
+
+        def urlopen(url: str, timeout: object = None) -> io.BytesIO:
+            asked.append((url, timeout))
+            if isinstance(body, BaseException):
+                raise body
+            return io.BytesIO(body if isinstance(body, bytes) else json.dumps(body).encode())
+        monkeypatch.setattr(speed_pins.urllib.request, "urlopen", urlopen)
+        return asked
+    return answer
+
+
+def test_first_seen_names_the_security_snapshot_that_first_carried_the_images_libc6(
+        run: Run, apt: Callable[..., None], mr: Callable[[object], Asked]) -> None:
+    apt(libc6=_U6)
+    asked = mr(_U6_ANSWER)
+    assert run("first-seen") == (0, SECURITY_U6 + "\n", "")
+    [(url, timeout)] = asked
+    assert url == _MR_U6
+    assert isinstance(timeout, (int, float)) and 0 < timeout <= 60
+
+
+def test_first_seen_reads_the_file_of_the_images_own_architecture(
+        run: Run, apt: Callable[..., None], mr: Callable[[object], Asked]) -> None:
+    apt(libc6=_U6, arch="arm64")
+    mr(_U6_ANSWER)
+    assert run("first-seen") == (0, "debian/20261201T000000Z\n", "")
+
+
+def test_first_seen_asks_under_the_source_package_and_its_own_version(
+        run: Run, apt: Callable[..., None], mr: Callable[[object], Asked]) -> None:
+    apt(libc6="2.42-1+b1", source="glibc 2.42-1 2.42-1+b1")
+    asked = mr(_mr_answer(amd64=[("debian", "20270101T000000Z")]))
+    assert run("first-seen") == (0, "debian/20270101T000000Z\n", "")
+    assert asked[0][0] == ("https://snapshot.debian.org/mr/package/glibc/2.42-1/binfiles/"
+                           "libc6-dbg/2.42-1%2Bb1?fileinfo=1")
+
+
+@pytest.mark.parametrize("entries, seen", [
+    ([("debian", "20261214T144816Z")], "debian/20261214T144816Z"),
+    ([("debian", "20261208T173612Z"), ("debian-security", "20261208T173612Z")],
+     "debian-security/20261208T173612Z"),
+    ([("debian-security", "20261208T173612Z"), ("debian", "20261208T173612Z")],
+     "debian-security/20261208T173612Z"),
+    ([("debian-security", "20261208T173612Z"), ("debian", "20261201T000000Z")],
+     "debian/20261201T000000Z"),
+    ([("debian-security", "20261210T000000Z"), ("debian-security", "20261208T173612Z")],
+     "debian-security/20261208T173612Z"),
+])
+def test_first_seen_takes_the_earliest_entry_and_debian_security_on_a_tie(
+        run: Run, apt: Callable[..., None], mr: Callable[[object], Asked],
+        entries: list[tuple[object, object]], seen: str) -> None:
+    apt(libc6=_U6)
+    mr(_mr_answer(amd64=entries))
+    assert run("first-seen") == (0, seen + "\n", "")
+
+
+@pytest.mark.parametrize("body, complaint", [
+    (urllib.error.HTTPError(_MR_U6, 404, "NOT FOUND", email.message.Message(), None), "404"),
+    (urllib.error.URLError(TimeoutError("timed out")), "timed out"),
+    (TimeoutError("The read operation timed out"), "timed out"),
+    (http.client.IncompleteRead(b"{"), "IncompleteRead"),
+    (b"<html>busy</html>", "not JSON"),
+    (b"\xff\xfe\xfd", "not JSON"),
+    ([], "malformed"),
+    ({"result": [{"architecture": "amd64", "hash": "h"}], "fileinfo": {}}, "malformed"),
+    ({"result": [{"architecture": "amd64", "hash": ["h"]}], "fileinfo": {}}, "malformed"),
+    ({"result": [{"architecture": "amd64", "hash": "h"}], "fileinfo": {"h": ["x"]}},
+     "malformed"),
+    (_mr_answer(arm64=[("debian", "20261201T000000Z")]), "no libc6-dbg file for amd64"),
+    (_mr_answer(amd64=[]), "no libc6-dbg file for amd64"),
+    (_mr_answer(amd64=[("debian-security", "2026-12-08")]), "'2026-12-08'"),
+    (_mr_answer(amd64=[("debian-security", 20261208)]), "20261208"),
+    (_mr_answer(amd64=[("debian-ports", "20261208T173612Z")]), "'debian-ports'"),
+    (_mr_answer(amd64=[(["debian"], "20261208T173612Z")]), "['debian']"),
+    (_mr_answer(amd64=[("debian", "20261201T000000Z"), ("debian-ports", "20261208T173612Z")]),
+     "'debian-ports'"),
+])
+def test_first_seen_refuses_an_answer_it_cannot_use_and_names_the_url(
+        run: Run, apt: Callable[..., None], mr: Callable[[object], Asked],
+        body: object, complaint: str) -> None:
+    apt(libc6=_U6)
+    asked = mr(body)
+    code, out, err = run("first-seen")
+    assert (code, out) == (1, "")
+    assert err.startswith(f"speed-pins: {_MR_U6}: ") and complaint in err, err
+    assert len(asked) == 1
+
+
+@pytest.mark.parametrize("given, complaint", [
+    ({"dpkg_exit": 1}, "dpkg-query failed"),
+    ({"source": f"glibc {_U6}"}, f"'glibc {_U6}'"),
+    ({"source": f"glibc {_U6} {_U6} x"}, f"'glibc {_U6} {_U6} x'"),
+    ({"source": f"glibc/x {_U6} {_U6}"}, f"'glibc/x {_U6} {_U6}'"),
+    ({"source": f"glibc ../x {_U6}"}, f"'glibc ../x {_U6}'"),
+    ({"source": f"glibc {_U6} {_U6}?x=1"}, f"'glibc {_U6} {_U6}?x=1'"),
+    ({"arch_exit": 1}, "dpkg failed"),
+    ({"arch": ""}, "architecture ''"),
+    ({"arch": "amd64 x"}, "architecture 'amd64 x'"),
+])
+def test_first_seen_refuses_what_dpkg_reports_before_asking(
+        run: Run, apt: Callable[..., None], mr: Callable[[object], Asked],
+        given: dict[str, object], complaint: str) -> None:
+    apt(libc6=_U6, **given)
+    asked = mr(_U6_ANSWER)
+    code, out, err = run("first-seen")
+    assert (code, out) == (1, "")
+    assert err.startswith("speed-pins: ") and complaint in err, err
+    assert asked == []
+
+
+@pytest.mark.parametrize("tool", ["dpkg-query", "dpkg"])
+def test_first_seen_refuses_a_missing_tool(
+        run: Run, apt: Callable[..., None], mr: Callable[[object], Asked], tmp_path: Path,
+        tool: str) -> None:
+    apt(libc6=_U6)
+    asked = mr(_U6_ANSWER)
+    (tmp_path / "stub-bin" / tool).unlink()
+    code, out, err = run("first-seen")
+    assert (code, out) == (1, "")
+    assert f"cannot run {tool}" in err, err
+    assert asked == []

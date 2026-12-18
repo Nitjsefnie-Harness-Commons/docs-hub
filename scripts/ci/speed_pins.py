@@ -1,35 +1,38 @@
 """What the speed job's install step derives from its own image, nothing committed.
 
-`snapshot` reads the image's snapshot timestamp, `sources --snapshot` prints the
-deb822 file naming it, and `packages` prints the install arguments once apt has
-read that snapshot. Standard library only: it runs before anything is installed.
+`snapshot` reads the image's snapshot timestamp, `first-seen` asks snapshot.debian.org
+where libc6-dbg at the image's libc6 first appeared, `sources --snapshot [--first-seen]`
+prints the deb822 file naming both, and `packages` prints the install arguments once
+apt has read them. Standard library only: it runs before anything is installed.
 """
 from __future__ import annotations
 
 import argparse
+import http.client
+import json
 import os
 import re
 import subprocess
 import sys
+import urllib.parse
+import urllib.request
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 _TIMESTAMP = re.compile(r"[0-9]{8}T[0-9]{6}Z")
 _VERSION = re.compile(r"[0-9][A-Za-z0-9.+~:-]*")
+_PACKAGE = re.compile(r"[a-z0-9][a-z0-9.+-]+")
+_ARCHITECTURE = re.compile(r"[a-z0-9][a-z0-9-]*")
 _IMAGE_COMMENT = re.compile(
     r"# https?://snapshot\.debian\.org/archive/(debian|debian-security)/(\S+)\s*")
 _POLICY_HEADER = re.compile(r"(\S+):")
 _POLICY_CANDIDATE = re.compile(r"  Candidate: (.*)")
-_SOURCES = """Types: deb
-URIs: https://snapshot.debian.org/archive/debian/{snapshot}
-Suites: trixie trixie-updates
-Components: main
-Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
-Check-Valid-Until: no
-
-Types: deb
-URIs: https://snapshot.debian.org/archive/debian-security/{snapshot}
-Suites: trixie-security
+_MR_TIMEOUT = 30  # seconds, as the step gives apt per request
+_SUITES = {"debian": "trixie trixie-updates", "debian-security": "trixie-security"}
+_STANZA = """Types: deb
+URIs: https://snapshot.debian.org/archive/{archive}/{snapshot}
+Suites: {suites}
 Components: main
 Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
 Check-Valid-Until: no
@@ -64,6 +67,25 @@ def image_snapshot(path: Path) -> str:
     return stamps.pop()
 
 
+def _archive_snapshot(archive: object, stamp: object) -> bool:
+    return (isinstance(archive, str) and archive in _SUITES
+            and isinstance(stamp, str) and _TIMESTAMP.fullmatch(stamp) is not None)
+
+
+def sources(snapshot: str, seen: str | None = None) -> str:
+    """Both archives at the image's snapshot, then the archive `first_seen` printed at its
+    own snapshot when that is later, so apt can reach libc6-dbg at the image's libc6."""
+    stanzas = [(archive, snapshot) for archive in _SUITES]
+    if seen is not None:
+        archive, _, stamp = seen.partition("/")
+        if not _archive_snapshot(archive, stamp):
+            raise PinsError(f"--first-seen {seen!r} is not <archive>/<snapshot timestamp>")
+        if stamp > snapshot:
+            stanzas.append((archive, stamp))
+    return "\n".join(_STANZA.format(archive=archive, snapshot=stamp, suites=_SUITES[archive])
+                     for archive, stamp in stanzas)
+
+
 def _tool(argv: Sequence[str]) -> str:
     try:
         done = subprocess.run(argv, capture_output=True, text=True, errors="replace",
@@ -73,6 +95,52 @@ def _tool(argv: Sequence[str]) -> str:
     if done.returncode:
         raise PinsError(f"{argv[0]} failed ({done.returncode}): {done.stderr.strip()}")
     return done.stdout
+
+
+def _fetch(url: str) -> Any:
+    try:
+        with urllib.request.urlopen(url, timeout=_MR_TIMEOUT) as response:
+            body = response.read()
+    except (OSError, http.client.HTTPException) as error:
+        raise PinsError(f"{url}: {error!r}") from error
+    try:
+        return json.loads(body)
+    except ValueError as error:
+        raise PinsError(f"{url}: the answer is not JSON: {error}") from error
+
+
+def first_seen() -> str:
+    """`<archive>/<timestamp>`: the earliest snapshot that carried libc6-dbg at the image's
+    libc6 for its architecture, debian-security on a tie (where security updates land)."""
+    found = _tool(["dpkg-query", "-W", "-f=${source:Package} ${source:Version} ${Version}",
+                   "libc6"])
+    fields = found.split(" ")
+    if (len(fields) != 3 or not _PACKAGE.fullmatch(fields[0])
+            or not all(_VERSION.fullmatch(field) for field in fields[1:])):
+        raise PinsError(f"installed libc6's source, source version and version {found!r} "
+                        f"are not a Debian package and two versions")
+    architecture = _tool(["dpkg", "--print-architecture"]).strip()
+    if not _ARCHITECTURE.fullmatch(architecture):
+        raise PinsError(f"dpkg architecture {architecture!r} is not a Debian architecture")
+    source, source_version, version = (urllib.parse.quote(field, safe="") for field in fields)
+    url = (f"https://snapshot.debian.org/mr/package/{source}/{source_version}/binfiles/"
+           f"libc6-dbg/{version}?fileinfo=1")
+    answer = _fetch(url)
+    try:
+        hashes = [item["hash"] for item in answer["result"]
+                  if item["architecture"] == architecture]
+        seen = [(entry["first_seen"], entry["archive_name"])
+                for digest in hashes for entry in answer["fileinfo"][digest]]
+    except (KeyError, TypeError) as error:
+        raise PinsError(f"{url}: malformed answer: {error!r}") from error
+    if not seen:
+        raise PinsError(f"{url}: no libc6-dbg file for {architecture}")
+    for stamp, archive in seen:
+        if not _archive_snapshot(archive, stamp):
+            raise PinsError(f"{url}: {archive!r} at {stamp!r} is not a snapshot archive "
+                            f"and timestamp")
+    stamp, archive = min(seen, key=lambda entry: (entry[0], entry[1] != "debian-security"))
+    return f"{archive}/{stamp}"
 
 
 def _candidates(policy: str) -> dict[str, str]:
@@ -107,7 +175,10 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("snapshot").add_argument("sources", type=Path)
-    commands.add_parser("sources").add_argument("--snapshot", required=True)
+    commands.add_parser("first-seen")
+    source = commands.add_parser("sources")
+    source.add_argument("--snapshot", required=True)
+    source.add_argument("--first-seen")
     commands.add_parser("packages")
     return parser
 
@@ -117,10 +188,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.command == "snapshot":
             print(image_snapshot(args.sources))
+        elif args.command == "first-seen":
+            print(first_seen())
         elif args.command == "sources":
             if not _TIMESTAMP.fullmatch(args.snapshot):
                 raise PinsError(f"--snapshot {args.snapshot!r} is not a snapshot timestamp")
-            sys.stdout.write(_SOURCES.format(snapshot=args.snapshot))
+            sys.stdout.write(sources(args.snapshot, args.first_seen))
         else:
             print(packages())
     except PinsError as error:

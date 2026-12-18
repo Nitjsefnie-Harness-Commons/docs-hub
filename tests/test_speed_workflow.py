@@ -271,7 +271,8 @@ _INSTALL = "Install git, the Postgres client and valgrind"
 _ORIGINAL = "ORIGINAL\n"
 # bounded_apt.py is recorded with the sources file as it stood at the call; speed_pins.py
 # runs for real unless $STUB_FAIL names its subcommand, which prints a plausible answer and
-# then fails, so a step that ignored the status goes on.
+# then fails, so a step that ignored the status goes on. `first-seen` asks snapshot.debian.org,
+# so it prints $STUB_FIRST_SEEN instead.
 _PYTHON3 = """#!/usr/bin/env bash
 if [ "$1" = scripts/ci/bounded_apt.py ]; then
   shift
@@ -284,20 +285,27 @@ fi
 if [ "$1 $2" = "scripts/ci/speed_pins.py ${STUB_FAIL:-}" ]; then
   case "$2" in
     snapshot) echo 20261123T000000Z ;;
+    first-seen) echo debian-security/20261208T173612Z ;;
     packages) echo "valgrind=1:3.24.0-3 libc6-dbg=2.41-12+deb13u5" ;;
   esac
   echo "stub: speed_pins $2 failed" >&2
   exit 1
+fi
+if [ "$1 $2" = "scripts/ci/speed_pins.py first-seen" ]; then
+  printf '%s\n' "$STUB_FIRST_SEEN"
+  exit 0
 fi
 exec PYTHON "$@"
 """
 
 
 _FIXTURE_SOURCES = object()  # _install's default: the sources file it writes in tmp_path
+_FIRST_SEEN = "debian-security/20261110T000000Z"  # before the fixture image's snapshot
 
 
 def _install(tmp_path: Path, image: str | None = None, fail: str = "",
-             sources: str | None | object = _FIXTURE_SOURCES, **apt: Any,
+             sources: str | None | object = _FIXTURE_SOURCES, first_seen: str = _FIRST_SEEN,
+             **apt: Any,
              ) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
     # `sources` None leaves DOCS_HUB_APT_SOURCES out; the host's /etc is never named.
     repo, runner, log = tmp_path / "repo", tmp_path / "runner", tmp_path / "calls.log"
@@ -312,7 +320,8 @@ def _install(tmp_path: Path, image: str | None = None, fail: str = "",
         tmp_path / "debian.sources" if sources is _FIXTURE_SOURCES else sources)}
     done = _run_step(_INSTALL, repo, runner, {
         **target, **sp.stub_env(**apt), "HOME": str(tmp_path), "GITHUB_WORKSPACE": str(repo),
-        "STUB_SEEN": str(tmp_path / "seen"), "STUB_FAIL": fail}, tmp_path / "bin")
+        "STUB_SEEN": str(tmp_path / "seen"), "STUB_FAIL": fail,
+        "STUB_FIRST_SEEN": first_seen}, tmp_path / "bin")
     return done, _calls(log)
 
 
@@ -334,11 +343,13 @@ def _apt_calls(tmp_path: Path, install: str | None) -> list[list[str]]:
 
 
 def _check_install(tmp_path: Path, done: subprocess.CompletedProcess[str],
-                   calls: list[list[str]], snapshot: str, packages: str) -> None:
+                   calls: list[list[str]], snapshot: str, packages: str,
+                   stanza: str = "") -> None:
     assert done.returncode == 0, done.stdout + done.stderr
     assert calls == _apt_calls(tmp_path, packages)
+    assert _pins_run(tmp_path) == ["snapshot", "first-seen", "sources", "packages"]
     # The sources were in place before the first apt command, not just by the end.
-    expected = sp.SOURCES.format(ts=snapshot)
+    expected = sp.SOURCES.format(ts=snapshot) + stanza
     assert (tmp_path / "seen-update").read_text(encoding="utf-8") == expected
     assert (tmp_path / "debian.sources").read_text(encoding="utf-8") == expected
     assert not (tmp_path / "runner/debian.sources").exists()
@@ -363,6 +374,14 @@ def test_a_different_image_flows_through_the_same_step_unchanged(tmp_path: Path)
                    "valgrind=1:3.25.0-1 libc6-dbg=2.42-1")
 
 
+def test_an_image_libc6_newer_than_its_snapshot_adds_the_snapshot_that_carries_its_dbg(
+        tmp_path: Path) -> None:
+    done, calls = _install(tmp_path, first_seen=sp.SECURITY_U6, libc6="2.41-12+deb13u6",
+                           libc6_dbg="2.41-12+deb13u6")
+    _check_install(tmp_path, done, calls, "20261123T000000Z",
+                   "valgrind=1:3.24.0-3 libc6-dbg=2.41-12+deb13u6", sp.SECURITY_STANZA)
+
+
 def test_the_shell_the_steps_run_under_refuses_the_syntax_that_failed_the_live_job(
         tmp_path: Path) -> None:
     # Without this the install tests would pass on a host whose sh is bash.
@@ -372,14 +391,17 @@ def test_the_shell_the_steps_run_under_refuses_the_syntax_that_failed_the_live_j
                           timeout=60).returncode != 0
 
 
-@pytest.mark.parametrize("fail", ["snapshot", "sources"])
+_HELPERS = ["snapshot", "first-seen", "sources"]
+
+
+@pytest.mark.parametrize("fail", _HELPERS)
 def test_a_failing_helper_fails_the_install_step_before_the_target_or_apt(
         tmp_path: Path, fail: str) -> None:
     done, calls = _install(tmp_path, fail=fail)
     assert done.returncode != 0, done.stdout + done.stderr
     assert f"stub: speed_pins {fail} failed" in done.stderr, done.stderr
     assert calls == []
-    assert _pins_run(tmp_path) == ["snapshot", "sources"][:["snapshot", "sources"].index(fail) + 1]
+    assert _pins_run(tmp_path) == _HELPERS[:_HELPERS.index(fail) + 1]
     assert (tmp_path / "debian.sources").read_text(encoding="utf-8") == sp._image_sources()
 
 
@@ -403,7 +425,7 @@ def test_unresolved_packages_fail_the_install_step_after_update_and_before_insta
     assert done.returncode != 0, done.stdout + done.stderr
     assert complaint in done.stderr, done.stderr
     assert calls == _apt_calls(tmp_path, None)
-    assert _pins_run(tmp_path) == ["snapshot", "sources", "packages"]
+    assert _pins_run(tmp_path) == ["snapshot", "first-seen", "sources", "packages"]
 
 
 @pytest.mark.parametrize("sources", [None, ""])
@@ -416,7 +438,7 @@ def test_the_install_step_without_a_sources_path_fails_before_any_write_or_apt_c
     # Only the fixture inputs and the step script exist, so the guard ran before every command.
     assert sorted(path.relative_to(tmp_path).as_posix()
                   for path in tmp_path.rglob("*") if path.is_file()) == [
-        "bin/apt-cache", "bin/dpkg-query", "bin/python3", "debian.sources",
+        "bin/apt-cache", "bin/dpkg", "bin/dpkg-query", "bin/python3", "debian.sources",
         "repo/scripts/ci/speed_pins.py", "runner/step.sh"]
     assert (tmp_path / "debian.sources").read_text(encoding="utf-8") == sp._image_sources()
 
