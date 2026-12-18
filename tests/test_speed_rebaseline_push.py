@@ -189,6 +189,22 @@ def test_a_toolchain_bump_lands_one_declared_rebaseline(tmp_path: Path) -> None:
     assert f"not relaxed against merge base {master}" in judged.stdout
 
 
+def test_the_landed_commit_is_the_one_the_recognition_step_takes_for_its_own(
+        tmp_path: Path) -> None:
+    origin, _, head = _seed(tmp_path)
+    _artifact(tmp_path, origin)
+    assert _push(tmp_path, head).returncode == 0
+    fields = rp._git(origin, "log", "-1", "--format=%P%n%an%n%ae%n%cn%n%ce", _BRANCH).splitlines()
+    answer = sr._commit(
+        parents=tuple(fields[0].split()), author=(fields[1], fields[2]),
+        committer=(fields[3], fields[4]), subject=_message(origin).partition("\n")[0],
+        files=tuple(rp._git(origin, "diff-tree", "--no-commit-id", "--name-only", "-r",
+                            _BRANCH).splitlines()))
+    (tmp_path / "recognize").mkdir()
+    _, outputs, _ = sr._recognize(tmp_path / "recognize", answer)
+    assert outputs == {"rebaselined": "true"}
+
+
 def test_a_default_branch_that_moved_elsewhere_still_lands_the_rebaseline(tmp_path: Path) -> None:
     # Only the budget's blob decides: master's tip past the merge base is no refusal.
     origin, _, head = _seed(tmp_path, later_master={"README": "master moved\n"})
