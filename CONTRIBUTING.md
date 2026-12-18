@@ -326,13 +326,16 @@ artifact.
 
 The speed job runs in a container from the image `docker/speed/Dockerfile`
 pins by digest, and installs valgrind and `libc6-dbg` at exact versions from
-a snapshot.debian.org source fixed to that image's build timestamp (the
-install step derives the timestamp and both versions from the image itself
-through `scripts/ci/speed_pins.py`, so none is committed); the
-counts depend on that image, so a count taken outside it does not compare
-with CI's. To measure in that image, put the `run` lines of the speed job's
-install, virtualenv and measure steps into `steps.sh` in an empty directory
-`out/`, and run them in the image beside a Postgres reachable as `postgres`:
+snapshot.debian.org sources at that image's build timestamp, plus, when the
+image's build took a newer `libc6`, the later snapshot that first carried
+`libc6-dbg` at that version. The install step derives all of them through
+`scripts/ci/speed_pins.py`, so none is committed: the build timestamp and
+both versions from the image itself, and the later snapshot from
+snapshot.debian.org, asked about the image's own `libc6`. The counts depend
+on that image, so a count taken outside it does not compare with CI's. To
+measure in that image, put the `run` lines of the speed job's install,
+virtualenv and measure steps into `steps.sh` in an empty directory `out/`,
+and run them in the image beside a Postgres reachable as `postgres`:
 
 ```bash
 image="$(sed -n 's/\r$//; s/^FROM //p' docker/speed/Dockerfile)"
@@ -367,12 +370,26 @@ to start under Docker's near-unlimited open-file limit, hence `--ulimit`. A
 digest bump of that image is a toolchain change like any other, and the
 install step follows it without a pins commit. It reads the snapshot
 timestamp out of the new image's own `/etc/apt/sources.list.d/debian.sources`
-(`scripts/ci/speed_pins.py snapshot`) before anything overwrites that file,
-writes that snapshot's sources (`speed_pins.py sources --snapshot`), and after
-`apt-get update` installs valgrind at the snapshot's candidate and `libc6-dbg`
-at the image's own `libc6` version (`speed_pins.py packages`, from `apt-cache
-policy` and `dpkg-query`). `libc6-dbg` depends on that exact `libc6`, so the
-step fails when the snapshot's `libc6-dbg` candidate is any other version.
+(`scripts/ci/speed_pins.py snapshot`) before anything overwrites that file.
+`libc6-dbg` depends on the image's exact `libc6`, which the image's build can
+take from the live mirror after that snapshot, so the step asks
+snapshot.debian.org's `mr` API where `libc6-dbg` at that version first
+appeared for the image's `dpkg` architecture (`speed_pins.py first-seen`, with
+the source package and versions from `dpkg-query`). It takes the earliest
+`first_seen` in `debian-security` whenever that archive lists the file,
+because `trixie-security` carries it from then, and otherwise the earliest in
+`debian`; a failed request, a timeout, an answer over 1 MiB or one it cannot
+use fails the step before the file is replaced. It writes the snapshot's two
+sources and, when that `first_seen` is later than the snapshot, a third
+stanza for that archive at that timestamp (`speed_pins.py sources --snapshot
+--first-seen`): `trixie-security` for `debian-security`, and for `debian`
+`trixie trixie-updates trixie-proposed-updates`, since a `debian`
+`first_seen` is the upload to proposed-updates, before the other two suites
+carry it. Apt still reads only signed snapshot indexes. After `apt-get
+update` it installs valgrind at its candidate and `libc6-dbg` at the image's
+own `libc6` version (`speed_pins.py packages`, from `apt-cache policy` and
+`dpkg-query`), and fails when apt's `libc6-dbg` candidate is any other
+version.
 Dependabot's pull requests for that image (the `/docker/speed` directory of
 the docker entry in `.github/dependabot.yml`) therefore need only the
 rebaseline above.

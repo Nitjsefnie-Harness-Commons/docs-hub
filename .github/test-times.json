@@ -544,7 +544,8 @@
       "tests/test_release_chain.py": [
         3.57,
         2.56,
-        4.66
+        4.66,
+        6.94
       ],
       "tests/test_render.py": [
         0.11
@@ -557,7 +558,8 @@
         0.01
       ],
       "tests/test_secrecy_check.py": [
-        0.79
+        0.79,
+        2.69
       ],
       "tests/test_session.py": [
         0.04
@@ -604,7 +606,8 @@
       "tests/test_speed_workflow.py": [
         1.05,
         2.51,
-        4.85
+        4.85,
+        6.23
       ],
       "tests/test_storage.py": [
         0.16
