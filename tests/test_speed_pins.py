@@ -413,6 +413,7 @@ def test_first_seen_prefers_debian_security_then_the_earliest_debian_entry(
     (_mr_answer(amd64=[("debian", "20261201T000000Z"), ("debian-ports", "20261208T173612Z")]),
      "'debian-ports'"),
     (b" " * (1024 * 1024 + 1), "larger than 1048576 bytes"),
+    (b"[" * 100_000 + b"]" * 100_000, "not JSON"),
 ])
 def test_first_seen_refuses_an_answer_it_cannot_use_and_names_the_url(
         run: Run, apt: Callable[..., None], mr: Callable[[object], Asked],

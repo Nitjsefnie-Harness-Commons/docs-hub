@@ -28,7 +28,7 @@ _IMAGE_COMMENT = re.compile(
     r"# https?://snapshot\.debian\.org/archive/(debian|debian-security)/(\S+)\s*")
 _POLICY_HEADER = re.compile(r"(\S+):")
 _POLICY_CANDIDATE = re.compile(r"  Candidate: (.*)")
-_MR_TIMEOUT = 30  # seconds, as the step gives apt per request
+_MR_TIMEOUT = 30  # seconds per socket operation; the step's timeout-minutes bounds the whole
 _MR_LIMIT = 1024 * 1024  # bytes; a real answer is a few KiB
 _SUITES = {"debian": "trixie trixie-updates", "debian-security": "trixie-security"}
 # A debian first_seen is the upload to proposed-updates, before the other two suites carry it.
@@ -110,7 +110,7 @@ def _fetch(url: str) -> Any:
         raise PinsError(f"{url}: the answer is larger than {_MR_LIMIT} bytes")
     try:
         return json.loads(body)
-    except ValueError as error:
+    except (ValueError, RecursionError) as error:
         raise PinsError(f"{url}: the answer is not JSON: {error}") from error
 
 
