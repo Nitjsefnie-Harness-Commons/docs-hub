@@ -29,7 +29,10 @@ _IMAGE_COMMENT = re.compile(
 _POLICY_HEADER = re.compile(r"(\S+):")
 _POLICY_CANDIDATE = re.compile(r"  Candidate: (.*)")
 _MR_TIMEOUT = 30  # seconds, as the step gives apt per request
+_MR_LIMIT = 1024 * 1024  # bytes; a real answer is a few KiB
 _SUITES = {"debian": "trixie trixie-updates", "debian-security": "trixie-security"}
+# A debian first_seen is the upload to proposed-updates, before the other two suites carry it.
+_LATER_SUITES = {**_SUITES, "debian": "trixie trixie-updates trixie-proposed-updates"}
 _STANZA = """Types: deb
 URIs: https://snapshot.debian.org/archive/{archive}/{snapshot}
 Suites: {suites}
@@ -75,15 +78,15 @@ def _archive_snapshot(archive: object, stamp: object) -> bool:
 def sources(snapshot: str, seen: str | None = None) -> str:
     """Both archives at the image's snapshot, then the archive `first_seen` printed at its
     own snapshot when that is later, so apt can reach libc6-dbg at the image's libc6."""
-    stanzas = [(archive, snapshot) for archive in _SUITES]
+    stanzas = [(archive, snapshot, suites) for archive, suites in _SUITES.items()]
     if seen is not None:
         archive, _, stamp = seen.partition("/")
         if not _archive_snapshot(archive, stamp):
             raise PinsError(f"--first-seen {seen!r} is not <archive>/<snapshot timestamp>")
         if stamp > snapshot:
-            stanzas.append((archive, stamp))
-    return "\n".join(_STANZA.format(archive=archive, snapshot=stamp, suites=_SUITES[archive])
-                     for archive, stamp in stanzas)
+            stanzas.append((archive, stamp, _LATER_SUITES[archive]))
+    return "\n".join(_STANZA.format(archive=archive, snapshot=stamp, suites=suites)
+                     for archive, stamp, suites in stanzas)
 
 
 def _tool(argv: Sequence[str]) -> str:
@@ -100,9 +103,11 @@ def _tool(argv: Sequence[str]) -> str:
 def _fetch(url: str) -> Any:
     try:
         with urllib.request.urlopen(url, timeout=_MR_TIMEOUT) as response:
-            body = response.read()
+            body = response.read(_MR_LIMIT + 1)
     except (OSError, http.client.HTTPException) as error:
         raise PinsError(f"{url}: {error!r}") from error
+    if len(body) > _MR_LIMIT:
+        raise PinsError(f"{url}: the answer is larger than {_MR_LIMIT} bytes")
     try:
         return json.loads(body)
     except ValueError as error:
@@ -111,7 +116,8 @@ def _fetch(url: str) -> Any:
 
 def first_seen() -> str:
     """`<archive>/<timestamp>`: the earliest snapshot that carried libc6-dbg at the image's
-    libc6 for its architecture, debian-security on a tie (where security updates land)."""
+    libc6 for its architecture, in debian-security whenever it lists the file, since its
+    first_seen is when trixie-security carried it; otherwise in debian."""
     found = _tool(["dpkg-query", "-W", "-f=${source:Package} ${source:Version} ${Version}",
                    "libc6"])
     fields = found.split(" ")
@@ -139,7 +145,7 @@ def first_seen() -> str:
         if not _archive_snapshot(archive, stamp):
             raise PinsError(f"{url}: {archive!r} at {stamp!r} is not a snapshot archive "
                             f"and timestamp")
-    stamp, archive = min(seen, key=lambda entry: (entry[0], entry[1] != "debian-security"))
+    stamp, archive = min(seen, key=lambda entry: (entry[1] != "debian-security", entry[0]))
     return f"{archive}/{stamp}"
 
 

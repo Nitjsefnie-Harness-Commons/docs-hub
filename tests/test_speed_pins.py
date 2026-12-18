@@ -110,7 +110,7 @@ Check-Valid-Until: no
 _DEBIAN_STANZA = """
 Types: deb
 URIs: https://snapshot.debian.org/archive/debian/20261214T144816Z
-Suites: trixie trixie-updates
+Suites: trixie trixie-updates trixie-proposed-updates
 Components: main
 Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
 Check-Valid-Until: no
@@ -377,12 +377,14 @@ def test_first_seen_asks_under_the_source_package_and_its_own_version(
      "debian-security/20261208T173612Z"),
     ([("debian-security", "20261208T173612Z"), ("debian", "20261208T173612Z")],
      "debian-security/20261208T173612Z"),
-    ([("debian-security", "20261208T173612Z"), ("debian", "20261201T000000Z")],
-     "debian/20261201T000000Z"),
+    ([("debian", "20261201T000000Z"), ("debian-security", "20261208T173612Z")],
+     "debian-security/20261208T173612Z"),
     ([("debian-security", "20261210T000000Z"), ("debian-security", "20261208T173612Z")],
      "debian-security/20261208T173612Z"),
+    ([("debian", "20261214T144816Z"), ("debian", "20261201T000000Z")],
+     "debian/20261201T000000Z"),
 ])
-def test_first_seen_takes_the_earliest_entry_and_debian_security_on_a_tie(
+def test_first_seen_prefers_debian_security_then_the_earliest_debian_entry(
         run: Run, apt: Callable[..., None], mr: Callable[[object], Asked],
         entries: list[tuple[object, object]], seen: str) -> None:
     apt(libc6=_U6)
@@ -410,6 +412,7 @@ def test_first_seen_takes_the_earliest_entry_and_debian_security_on_a_tie(
     (_mr_answer(amd64=[(["debian"], "20261208T173612Z")]), "['debian']"),
     (_mr_answer(amd64=[("debian", "20261201T000000Z"), ("debian-ports", "20261208T173612Z")]),
      "'debian-ports'"),
+    (b" " * (1024 * 1024 + 1), "larger than 1048576 bytes"),
 ])
 def test_first_seen_refuses_an_answer_it_cannot_use_and_names_the_url(
         run: Run, apt: Callable[..., None], mr: Callable[[object], Asked],
@@ -420,6 +423,14 @@ def test_first_seen_refuses_an_answer_it_cannot_use_and_names_the_url(
     assert (code, out) == (1, "")
     assert err.startswith(f"speed-pins: {_MR_U6}: ") and complaint in err, err
     assert len(asked) == 1
+
+
+def test_first_seen_reads_an_answer_of_exactly_the_size_cap(
+        run: Run, apt: Callable[..., None], mr: Callable[[object], Asked]) -> None:
+    apt(libc6=_U6)
+    body = json.dumps(_U6_ANSWER).encode()
+    mr(body.ljust(1024 * 1024))
+    assert run("first-seen") == (0, SECURITY_U6 + "\n", "")
 
 
 @pytest.mark.parametrize("given, complaint", [
