@@ -228,7 +228,11 @@ To rebaseline a pull request that moves the speed image or the speed lock
 `speed` leg fails on the new toolchain but still uploads its
 `speed-measurement` artifact), then dispatch the `speed rebaseline` workflow
 from `master` with its number: `gh workflow run speed-rebaseline.yml -f pr=<number>`.
-It takes `measurement.json` from that artifact of the newest completed
+A dispatch whose head already is the commit below (one parent, the
+`github-actions[bot]` author and committer, that subject, and the budget as
+its only changed file) has nothing left to push: it prints a notice that the
+pull request is already rebaselined and ends green, reading no measurement.
+Otherwise it takes `measurement.json` from that artifact of the newest completed
 `pull_request` run of `ci gate` for the pull request's head commit, head
 repository and head branch, runs
 `master`'s own `scripts/ci/speed.py rebaseline` under `python3 -I` on the
@@ -247,7 +251,9 @@ pull request, and never force-pushes, so a branch that moved after its
 fetch rejects the push. Besides a failed API or git call, it refuses a
 `pr` input that is not a pull request number; a pull request that is not
 open, whose head is in a fork or is the default branch, or whose head
-does not read as a full commit id and a branch name; an author whose login
+does not read as a full commit id and a branch name; a head that is the
+rebaseline commit but reports a parent that does not read as a full commit
+id; an author whose login
 does not read as a GitHub login (an app's ends in `[bot]`) or whose id is
 not a numeric account id; a head with no completed `ci gate` run from this
 repository and that branch, or whose newest such run carries no unexpired
