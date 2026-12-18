@@ -12,7 +12,7 @@ import sys
 import urllib.error
 from collections.abc import Callable
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -413,7 +413,6 @@ def test_first_seen_prefers_debian_security_then_the_earliest_debian_entry(
     (_mr_answer(amd64=[("debian", "20261201T000000Z"), ("debian-ports", "20261208T173612Z")]),
      "'debian-ports'"),
     (b" " * (1024 * 1024 + 1), "larger than 1048576 bytes"),
-    (b"[" * 100_000 + b"]" * 100_000, "not JSON"),
 ])
 def test_first_seen_refuses_an_answer_it_cannot_use_and_names_the_url(
         run: Run, apt: Callable[..., None], mr: Callable[[object], Asked],
@@ -424,6 +423,20 @@ def test_first_seen_refuses_an_answer_it_cannot_use_and_names_the_url(
     assert (code, out) == (1, "")
     assert err.startswith(f"speed-pins: {_MR_U6}: ") and complaint in err, err
     assert len(asked) == 1
+
+
+def test_first_seen_refuses_an_answer_too_deep_to_decode(
+        run: Run, apt: Callable[..., None], mr: Callable[[object], Asked],
+        speed_pins: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The depth that overflows the decoder differs by interpreter, so the decoder is faked.
+    def overflow(_body: bytes) -> object:
+        raise RecursionError("maximum recursion depth exceeded while decoding a JSON array")
+    apt(libc6=_U6)
+    mr(_U6_ANSWER)
+    monkeypatch.setattr(speed_pins, "json", SimpleNamespace(loads=overflow))
+    code, out, err = run("first-seen")
+    assert (code, out) == (1, "")
+    assert err.startswith(f"speed-pins: {_MR_U6}: the answer is not JSON: "), err
 
 
 def test_first_seen_reads_an_answer_of_exactly_the_size_cap(
