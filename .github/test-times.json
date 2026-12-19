@@ -678,7 +678,8 @@
       ],
       "tests/test_cli.py": [
         2.93,
-        4.34
+        4.34,
+        5.44
       ],
       "tests/test_cli_delete.py": [
         0.06
@@ -764,7 +765,8 @@
       "tests/test_speed_rebaseline.py": [
         4.57,
         3.22,
-        7.36
+        7.36,
+        10.4
       ],
       "tests/test_speed_rebaseline_push.py": [
         6.2,
