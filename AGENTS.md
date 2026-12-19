@@ -104,8 +104,8 @@ request and every push to `master`, and PR-only `base-freshness`, which runs
 the `Nitjsefnie-Actions/freshness` action: it fails a pull request whose head lacks a
 commit of `master` that touches a file a required check reads.
 CONTRIBUTING.md's table gives the local commands; CodeQL runs on GitHub.
-Run the applicable local checks before pushing rather than using CI as
-the first check.
+Before pushing, run the tests your change adds or touches and the static
+checks; CI runs the full suite.
 
 The coverage floor is recorded, not fixed: `.github/ci-thresholds.json`
 holds a measurement and a floor, and the `report` job in `ci-gate.yml`
