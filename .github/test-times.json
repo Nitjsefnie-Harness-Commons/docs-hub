@@ -525,7 +525,8 @@
         11.07
       ],
       "tests/test_privacy.py": [
-        0.46
+        0.46,
+        2.05
       ],
       "tests/test_public.py": [
         0.41
