@@ -120,7 +120,8 @@
         0.0
       ],
       "tests/test_speed_pins.py": [
-        0.58
+        0.58,
+        1.61
       ],
       "tests/test_speed_rebaseline.py": [
         0.0
@@ -266,7 +267,8 @@
         0.0
       ],
       "tests/test_speed_pins.py": [
-        0.42
+        0.42,
+        1.82
       ],
       "tests/test_speed_rebaseline.py": [
         0.0
@@ -449,7 +451,8 @@
       ],
       "tests/test_apt_workflow.py": [
         0.5,
-        2.77
+        2.77,
+        0.62
       ],
       "tests/test_auth.py": [
         0.23
@@ -491,7 +494,8 @@
       ],
       "tests/test_budget_raise_transitions.py": [
         9.6,
-        15.43
+        15.43,
+        8.36
       ],
       "tests/test_ci_gate.py": [
         2.34,
@@ -628,7 +632,8 @@
       ],
       "tests/test_tag_waiter.py": [
         13.28,
-        16.74
+        16.74,
+        28.55
       ],
       "tests/test_ttl.py": [
         0.42
@@ -658,7 +663,8 @@
       ],
       "tests/test_budget_raise.py": [
         8.95,
-        6.64
+        6.64,
+        9.89
       ],
       "tests/test_budget_raise_chains.py": [
         24.51,
@@ -676,7 +682,8 @@
       ],
       "tests/test_budget_raise_rebaseline.py": [
         18.59,
-        13.55
+        13.55,
+        21.27
       ],
       "tests/test_budget_raise_transitions.py": [
         9.11,
@@ -801,7 +808,8 @@
       ],
       "tests/test_tag_waiter.py": [
         13.66,
-        18.94
+        18.94,
+        30.28
       ],
       "tests/test_ttl.py": [
         0.35
