@@ -36,6 +36,7 @@ _RUNNING = [_check(name, None, "in_progress") for name in _REQUIRED]
 
 
 def _expect(code: int, phrase: str, tmp_path: Path, *polls: list[dict[str, str | None]],
+            # At least 2 where a poll must run: SECONDS can end a 1-second loop before its first.
             deadline: int = 10, workflow_env: dict[str, str] | None = None,
             runs: list[dict[str, str | int]] | None = None,
             jobs: dict[int, dict] | None = None) -> subprocess.CompletedProcess[str]:
@@ -163,7 +164,6 @@ def test_additional_failed_check_refuses(tmp_path: Path, name: str, conclusion: 
     _refuses(tmp_path, _PASSED + [_check(name, conclusion)])
 
 
-# Two seconds in the tests that need a poll: SECONDS can end a 1-second loop before its first.
 def test_timeout_reports_the_last_poll(tmp_path: Path):
     _expect(1, "\n    in_progress\tnull\taggregate\tnull\n", tmp_path, _RUNNING, deadline=2)
 
@@ -219,13 +219,13 @@ _FOLD = _row("aggregate", "failure", 1, 6)
 
 
 @pytest.mark.parametrize("runner_name", ["", None])
-def test_a_starved_leg_is_waited_out_until_its_rerun_passes(tmp_path: Path,
-                                                            runner_name: str | None):
-    _tags(tmp_path, [_LEG], [_FOLD, _LEG], [_row("macos", None, 1, 7, "queued")],
-          [_row("macos", "success", 1, 7), _row("aggregate", "success", 1, 8)],
-          runs=[_run(1, "push")], jobs={5: {**_STARVED, "runner_name": runner_name}})
+def test_starved_legs_are_waited_out_until_a_rerun_passes(tmp_path: Path, runner_name: str | None):
+    second, job = _row("macos 2", "cancelled", 1, 9), {**_STARVED, "runner_name": runner_name}
+    _tags(tmp_path, [_LEG, second], [_FOLD, _LEG, second], [_row("macos", None, 1, 7, "queued")],
+          [_row(name, "success", 1, 7) for name in ("macos", "macos 2", "aggregate")],
+          runs=[_run(1, "push")], jobs={5: job, 9: job})
     requests = (tmp_path / "requests").read_text(encoding="utf-8")
-    assert (requests.count("/check-runs"), requests.count("/actions/jobs/")) == (4, 1)
+    assert (requests.count("/check-runs"), requests.count("/actions/jobs/")) == (4, 2)
 
 
 def test_a_starved_leg_nobody_reruns_times_out(tmp_path: Path):
