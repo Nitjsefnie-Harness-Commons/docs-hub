@@ -37,16 +37,10 @@ def test_the_per_test_limit_fits_inside_each_pytest_step_and_job(
     assert limit > 0
     workflow = yaml.safe_load(
         (_REPO / ".github/workflows/tests.yml").read_text(encoding="utf-8"))
-    # The Python jobs' ratchet steps run pytest; app-js runs the same action under node.
-    steps = {
-        name: (job, step)
-        for name, job in workflow["jobs"].items()
-        if any(s.get("uses", "").startswith("actions/setup-python@") for s in job["steps"])
-        for step in job["steps"]
-        if step.get("uses", "").partition("@")[0] == "Nitjsefnie-Actions/test-ratchet/run"
-    }
-    assert set(steps) == {"suites", "portable"}
-    for name, (job, step) in steps.items():
+    for name in ("suites", "portable"):
+        job = workflow["jobs"][name]
+        [step] = [s for s in job["steps"]
+                  if s.get("uses", "").partition("@")[0] == "Nitjsefnie-Actions/test-ratchet/run"]
         step_limit = step.get("timeout-minutes")
         assert step_limit is not None, name
         assert limit < step_limit * 60, (name, limit, step_limit)

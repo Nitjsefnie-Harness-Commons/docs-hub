@@ -198,8 +198,8 @@ jobs:
           --retries 8 --timeout 60 -r requirements.txt
 
       - name: Run the portable tests
-        # Unsharded: no test selected exits 5, so an emptied marker fails the job.
         timeout-minutes: 12
+        # Unsharded: no test selected exits 5, so an emptied marker fails the job.
         uses: Nitjsefnie-Actions/test-ratchet/run@2f597ef7ce2a66f28095434d7642ccf8a2bf1025 # v2.7.0
         with:
           runner: pytest
