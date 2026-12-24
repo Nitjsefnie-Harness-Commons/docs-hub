@@ -349,7 +349,7 @@ def _check_install(tmp_path: Path, done: subprocess.CompletedProcess[str],
     assert done.returncode == 0, done.stdout + done.stderr
     assert calls == _apt_calls(tmp_path, packages)
     assert _pins_run(tmp_path) == ["snapshot", "first-seen", "sources", "packages"]
-    assert (tmp_path / "seen-first-seen").read_text() == f"--snapshot {snapshot}\n"
+    assert (tmp_path / "seen-first-seen").read_text(encoding="utf-8") == f"--snapshot {snapshot}\n"
     # The sources were in place before the first apt command, not just by the end.
     expected = sp.SOURCES.format(ts=snapshot) + stanza
     assert (tmp_path / "seen-update").read_text(encoding="utf-8") == expected
