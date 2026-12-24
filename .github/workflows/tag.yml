@@ -110,6 +110,8 @@ jobs:
           DOCS_HUB_REPO: ${{ github.repository }}
         # Only checks whose run was triggered for this SHA by push or
         # pull_request gate the tag; an unidentifiable row is still judged.
+        # A job no runner took, and the aggregate failure it causes, are waited
+        # out: rerun-unacquired.yml re-runs them.
         run: |
           # Timing overrides are test hooks; production defaults to 45 minutes
           # with 20 seconds between reads.
@@ -118,6 +120,7 @@ jobs:
           # The ci gate aggregate is the one check a master push must carry.
           required='aggregate'
           unset runs
+          jobs=''
           deadline=$(( SECONDS + TAG_WAIT_DEADLINE_SECONDS ))
           while [ "$SECONDS" -lt "$deadline" ]; do
             workflow_runs="$(gh api --paginate \
@@ -130,7 +133,19 @@ jobs:
               --jq '.check_runs[] | select(.name != "tag" and .name != "release-readiness")
                     | "\(.status)\t\(.conclusion)\t\(.name)\t\(.html_url)"')"
 
-            verdict="$(echo "$runs" | awk -F'\t' -v required="$required" -v events="$workflow_runs" '
+            # Read by id: listing all attempts' jobs can time out at GitHub.
+            # The test is `unacquired` in scripts/ci/rerun_unacquired.py.
+            for url in $(echo "$runs" | awk -F'\t' '
+                $2 == "cancelled" && $4 ~ /\/actions\/runs\/[0-9]+\/job\/[0-9]+$/ { print $4 }'); do
+              case "$jobs" in *" $url="*) continue ;; esac
+              jobs="$jobs $url=$(gh api -H "Cache-Control: no-cache" \
+                "repos/${DOCS_HUB_REPO:-${REPO}}/actions/jobs/${url##*/}" \
+                --jq 'if .conclusion == "cancelled" and (.runner_name // "") == "" and .steps == []
+                      then "starved" else "acquired" end')"
+            done
+
+            verdict="$(echo "$runs" | awk -F'\t' -v required="$required" \
+                -v events="$workflow_runs" -v jobs="$jobs " '
               BEGIN {
                 n = split(required, names, "\n")
                 for (i = 1; i <= n; i++) needed[names[i]] = 1
@@ -148,11 +163,15 @@ jobs:
                     by_id[id] != "push" && by_id[id] != "pull_request") next
                 seen[$3] = 1
                 if ($1 != "completed") pending = 1
-                if ($2 == "failure" || $2 == "cancelled" || $2 == "timed_out" ||
+                if ($2 == "cancelled" && index(jobs, " " $4 "=starved ")) starved[id] = 1
+                else if ($2 == "failure" && $3 in needed && id != "") failed[id] = 1
+                else if ($2 == "failure" || $2 == "cancelled" || $2 == "timed_out" ||
                     ($1 == "completed" && $3 in needed && $2 != "success")) bad = 1
               }
               END {
                 for (name in needed) if (!(name in seen)) pending = 1
+                for (id in starved) pending = 1
+                for (id in failed) if (!(id in starved)) bad = 1
                 if (bad) print "refuse"
                 else if (pending) print "wait"
                 else print "pass"
@@ -164,7 +183,7 @@ jobs:
               exit 1
             fi
             if [ "$verdict" = wait ]; then
-              echo "Required checks missing or checks still running, waiting..."
+              echo "Checks missing, still running or never given a runner, waiting..."
               sleep "$TAG_WAIT_SLEEP_SECONDS"
               continue
             fi

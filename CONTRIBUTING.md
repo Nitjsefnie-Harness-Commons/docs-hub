@@ -421,10 +421,13 @@ Two further workflows are the **release chain**, not gates: `tag` watches
 judges every other check run produced for the commit by a `push` or
 `pull_request` run before tagging, skipping checks from any other event
 (issue-comment commands, scheduled crons); a check whose producing run
-cannot be identified is still judged. It then pushes `v<version>` and
-dispatches `release` — which rebuilds, re-runs the suite and publishes the
-wheel with a `SHA256SUMS` file. The dispatch is not redundant: a tag pushed
-with the built-in `GITHUB_TOKEN`
+cannot be identified is still judged. A failed check refuses the tag at once,
+except a job cancelled because no hosted runner took it and the `aggregate`
+failure beside it in the same run: `tag` waits for `rerun unacquired` (below)
+to re-run those, and refuses if the checks have not all passed within 45
+minutes. It then pushes `v<version>` and dispatches `release` — which
+rebuilds, re-runs the suite and publishes the wheel with a `SHA256SUMS` file.
+The dispatch is not redundant: a tag pushed with the built-in `GITHUB_TOKEN`
 triggers no workflow at all, so without it the tag lands and no release is
 ever cut. After the release ships, its PR's author moves `master` to the next
 patch's `.dev0` version in a separate commit, right away. `tag.yml` skips
