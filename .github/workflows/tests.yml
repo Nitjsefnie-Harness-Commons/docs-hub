@@ -150,6 +150,7 @@ jobs:
           --retries 8 --timeout 60 -r requirements.txt
 
       - name: Run the suite
+        timeout-minutes: 13
         env:
           PYTHONDONTWRITEBYTECODE: "1"
           # An intermittent shutdown segfault leaves no stack without this.
@@ -163,6 +164,7 @@ jobs:
           cell: ubuntu-latest-py${{ matrix.python }}-pg${{ matrix.postgres }}
           shard: ${{ matrix.shard }}
           source: backend,docs_hub_cli
+          deadline: 10
           # One worker: conftest.py's session fixture recreates the one
           # shared docs_test database, which parallel workers would race.
           args: -n 0 -v -ra
@@ -197,6 +199,7 @@ jobs:
 
       - name: Run the portable tests
         # Unsharded: no test selected exits 5, so an emptied marker fails the job.
+        timeout-minutes: 12
         uses: Nitjsefnie-Actions/test-ratchet/run@2f597ef7ce2a66f28095434d7642ccf8a2bf1025 # v2.7.0
         with:
           runner: pytest
@@ -204,6 +207,7 @@ jobs:
           times: .github/test-times.json
           cell: ${{ matrix.os }}-py${{ matrix.python }}-portable
           source: backend,docs_hub_cli
+          deadline: 10
           args: -n 0 -m portable -v -ra
 
   app-js:
