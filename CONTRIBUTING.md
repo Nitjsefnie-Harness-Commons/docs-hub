@@ -202,10 +202,10 @@ commits, so the check compares the budget at `before` with the head's
 directly and honours no declaration: a raise there lands as its own
 fast-forward push. A `before` the checkout lacks is fetched from `origin`
 by its SHA, and the check refuses the push when that does not supply it.
-Re-run the job if `origin` gave no answer. If `origin` no longer serves the
-commit, that push cannot be judged: compare the budget file with the old
-tip's by hand, and the next fast-forward push to `master`, judged from the
-refused push's head, clears the gate.
+Re-run the job if `origin` gave no answer. Otherwise that push cannot be
+judged, whatever kept `origin` from serving the commit: compare the budget
+file with the old tip's by hand, and the next fast-forward push to
+`master`, judged from the refused push's head, clears the gate.
 
 A toolchain mismatch (any recorded `toolchain` field, `lock_sha256`
 included, differing from the run's) is judged by that paired run: the
