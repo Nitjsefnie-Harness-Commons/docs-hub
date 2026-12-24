@@ -16,9 +16,12 @@ before..head on a default-branch push whose before is an ancestor of head;
 side-branch pushes defer to pull_request. A default-branch push that is not
 a fast-forward (a rewritten history) has no window: the budget at before is
 judged against head's directly, honouring no declaration. A before the
-clone lacks is fetched from origin. Other events and an all-zero
-before skip with a message. A squash merge can drop the raise commit's
-lines from the window history; a rebase merge keeps them.
+clone lacks is fetched from origin; without it the push is refused. Re-run
+when origin gave no answer; otherwise compare the budgets by hand, and the
+next fast-forward push, judged from this push's head, clears the gate.
+Other events and an all-zero before skip with a message. A squash merge
+can drop the raise commit's lines from the window history; a rebase merge
+keeps them.
 """
 from __future__ import annotations
 
@@ -103,8 +106,11 @@ def resolve_pushed(cwd: Path, rev: str) -> str:
     try:
         return resolve_commit(cwd, rev)
     except ValueError:
-        raise ValueError(f"unknown revision: {rev}; fetching it from origin did not "
-                         f"supply it ({why})") from None
+        raise ValueError(
+            f"unknown revision: {rev}; fetching it from origin did not supply it ({why}). "
+            "Re-run if origin gave no answer. Otherwise this push cannot be judged: compare "
+            f"{DOCUMENT} with the old tip's by hand; the next fast-forward push is judged "
+            "from this push's head and clears the gate") from None
 
 
 def merge_base(cwd: Path, base: str, head: str) -> str:

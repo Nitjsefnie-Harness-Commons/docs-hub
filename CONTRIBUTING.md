@@ -201,7 +201,11 @@ fast-forward of its `before` (a force-push) carries no window of its own
 commits, so the check compares the budget at `before` with the head's
 directly and honours no declaration: a raise there lands as its own
 fast-forward push. A `before` the checkout lacks is fetched from `origin`
-by its SHA.
+by its SHA, and the check refuses the push when that does not supply it.
+Re-run the job if `origin` gave no answer. Otherwise that push cannot be
+judged, whatever kept `origin` from serving the commit: compare the budget
+file with the old tip's by hand, and the next fast-forward push to
+`master`, judged from the refused push's head, clears the gate.
 
 A toolchain mismatch (any recorded `toolchain` field, `lock_sha256`
 included, differing from the run's) is judged by that paired run: the
@@ -333,10 +337,10 @@ artifact.
 The speed job runs in a container from the image `docker/speed/Dockerfile`
 pins by digest, and installs valgrind and `libc6-dbg` at exact versions from
 snapshot.debian.org sources at that image's build timestamp, plus, when the
-image's build took a newer `libc6`, the later snapshot that first carried
+image's build took a newer `libc6` than those carry, a third source that has
 `libc6-dbg` at that version. The install step derives all of them through
 `scripts/ci/speed_pins.py`, so none is committed: the build timestamp and
-both versions from the image itself, and the later snapshot from
+both versions from the image itself, and the third source from
 snapshot.debian.org, asked about the image's own `libc6`. The counts depend
 on that image, so a count taken outside it does not compare with CI's. To
 measure in that image, put the `run` lines of the speed job's install,
@@ -380,22 +384,26 @@ timestamp out of the new image's own `/etc/apt/sources.list.d/debian.sources`
 `libc6-dbg` depends on the image's exact `libc6`, which the image's build can
 take from the live mirror after that snapshot, so the step asks
 snapshot.debian.org's `mr` API where `libc6-dbg` at that version first
-appeared for the image's `dpkg` architecture (`speed_pins.py first-seen`, with
-the source package and versions from `dpkg-query`). It takes the earliest
-`first_seen` in `debian-security` whenever that archive lists the file,
-because `trixie-security` carries it from then, and otherwise the earliest in
-`debian`; a failed request, a timeout, an answer over 1 MiB or one it cannot
-use fails the step before the file is replaced. It writes the snapshot's two
-sources and, when that `first_seen` is later than the snapshot, a third
-stanza for that archive at that timestamp (`speed_pins.py sources --snapshot
---first-seen`): `trixie-security` for `debian-security`, and for `debian`
-`trixie trixie-updates trixie-proposed-updates`, since a `debian`
-`first_seen` is the upload to proposed-updates, before the other two suites
-carry it. Apt still reads only signed snapshot indexes. After `apt-get
-update` it installs valgrind at its candidate and `libc6-dbg` at the image's
-own `libc6` version (`speed_pins.py packages`, from `apt-cache policy` and
-`dpkg-query`), and fails when apt's `libc6-dbg` candidate is any other
-version.
+appeared for the image's `dpkg` architecture (`speed_pins.py first-seen
+--snapshot`, with the source package and versions from `dpkg-query`). It takes
+the earliest `first_seen` in `debian-security` whenever that archive lists the
+file, because `trixie-security` carries it from then, and otherwise the
+earliest in `debian`, which is the upload to proposed-updates, before `trixie`
+and `trixie-updates` carry it. A `debian` upload no later than the image's
+snapshot can therefore still be missing from both, so the step reads the
+`trixie-proposed-updates` index at that snapshot and, when it lists
+`libc6-dbg` at the image's version, takes the image's own snapshot as the
+timestamp. A failed request, a timeout, an answer over 1 MiB, an index that
+expands past 16 MiB or an answer it cannot use fails the step before the file
+is replaced. It writes the snapshot's two sources and a third stanza for that
+archive at that timestamp (`speed_pins.py sources --snapshot --first-seen`)
+when the timestamp is later than the snapshot, or equal to it for `debian`:
+`trixie-security` for `debian-security`, and `trixie trixie-updates
+trixie-proposed-updates` for `debian`. Apt still reads only signed snapshot
+indexes. After `apt-get update` it installs valgrind at its candidate and
+`libc6-dbg` at the image's own `libc6` version (`speed_pins.py packages`, from
+`apt-cache policy` and `dpkg-query`), and fails when apt's `libc6-dbg`
+candidate is any other version.
 Dependabot's pull requests for that image (the `/docker/speed` directory of
 the docker entry in `.github/dependabot.yml`) therefore need only the
 rebaseline above.
@@ -417,10 +425,13 @@ Two further workflows are the **release chain**, not gates: `tag` watches
 judges every other check run produced for the commit by a `push` or
 `pull_request` run before tagging, skipping checks from any other event
 (issue-comment commands, scheduled crons); a check whose producing run
-cannot be identified is still judged. It then pushes `v<version>` and
-dispatches `release` — which rebuilds, re-runs the suite and publishes the
-wheel with a `SHA256SUMS` file. The dispatch is not redundant: a tag pushed
-with the built-in `GITHUB_TOKEN`
+cannot be identified is still judged. A failed check refuses the tag at once,
+except a job cancelled because no hosted runner took it and the `aggregate`
+failure beside it in the same run: `tag` waits for `rerun unacquired` (below)
+to re-run those, and refuses if the checks have not all passed within 45
+minutes. It then pushes `v<version>` and dispatches `release` — which
+rebuilds, re-runs the suite and publishes the wheel with a `SHA256SUMS` file.
+The dispatch is not redundant: a tag pushed with the built-in `GITHUB_TOKEN`
 triggers no workflow at all, so without it the tag lands and no release is
 ever cut. After the release ships, its PR's author moves `master` to the next
 patch's `.dev0` version in a separate commit, right away. `tag.yml` skips

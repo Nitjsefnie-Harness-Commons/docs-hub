@@ -123,10 +123,12 @@ automatic.
 
 Two more workflows are the release chain rather than gates: `tag` watches
 `docs_hub_cli/__init__.py` on `master`, requires `aggregate` to succeed and
-waits for all other reported checks to finish without failure, pushes
-`v<version>` and then dispatches `release`, which rebuilds,
-re-runs the suite and publishes the wheel plus `SHA256SUMS`. The dispatch is
-load-bearing — a tag pushed with `GITHUB_TOKEN` triggers no workflow at all.
+waits for all other reported checks to finish without failure (a job no
+hosted runner took, and the `aggregate` failure it causes, count as still
+running, since `rerun unacquired` re-runs them), pushes `v<version>` and then
+dispatches `release`, which rebuilds, re-runs the suite and publishes the
+wheel plus `SHA256SUMS`. The dispatch is load-bearing — a tag pushed with
+`GITHUB_TOKEN` triggers no workflow at all.
 
 `rerun unacquired` is not a gate either: when a `ci gate` run completes as a
 failure on its first or second attempt, it lists that attempt's jobs and runs

@@ -272,7 +272,7 @@ _ORIGINAL = "ORIGINAL\n"
 # bounded_apt.py is recorded with the sources file as it stood at the call; speed_pins.py
 # runs for real unless $STUB_FAIL names its subcommand, which prints a plausible answer and
 # then fails, so a step that ignored the status goes on. `first-seen` asks snapshot.debian.org,
-# so it prints $STUB_FIRST_SEEN instead.
+# so it records its options and prints $STUB_FIRST_SEEN instead.
 _PYTHON3 = """#!/usr/bin/env bash
 if [ "$1" = scripts/ci/bounded_apt.py ]; then
   shift
@@ -292,6 +292,7 @@ if [ "$1 $2" = "scripts/ci/speed_pins.py ${STUB_FAIL:-}" ]; then
   exit 1
 fi
 if [ "$1 $2" = "scripts/ci/speed_pins.py first-seen" ]; then
+  echo "${*:3}" > "$STUB_SEEN-first-seen"
   printf '%s\n' "$STUB_FIRST_SEEN"
   exit 0
 fi
@@ -348,6 +349,7 @@ def _check_install(tmp_path: Path, done: subprocess.CompletedProcess[str],
     assert done.returncode == 0, done.stdout + done.stderr
     assert calls == _apt_calls(tmp_path, packages)
     assert _pins_run(tmp_path) == ["snapshot", "first-seen", "sources", "packages"]
+    assert (tmp_path / "seen-first-seen").read_text(encoding="utf-8") == f"--snapshot {snapshot}\n"
     # The sources were in place before the first apt command, not just by the end.
     expected = sp.SOURCES.format(ts=snapshot) + stanza
     assert (tmp_path / "seen-update").read_text(encoding="utf-8") == expected

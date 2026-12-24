@@ -1,15 +1,18 @@
 """What the speed job's install step derives from its own image, nothing committed.
 
-`snapshot` reads the image's snapshot timestamp, `first-seen` asks snapshot.debian.org
-where libc6-dbg at the image's libc6 first appeared, `sources --snapshot [--first-seen]`
-prints the deb822 file naming both, and `packages` prints the install arguments once
-apt has read them. Standard library only: it runs before anything is installed.
+`snapshot` reads the image's snapshot timestamp, `first-seen --snapshot` asks
+snapshot.debian.org which archive and timestamp carry libc6-dbg at the image's libc6,
+`sources --snapshot [--first-seen]` prints the deb822 file naming both, and `packages`
+prints the install arguments once apt has read them. Standard library only: it runs
+before anything is installed.
 """
 from __future__ import annotations
 
 import argparse
 import http.client
+import io
 import json
+import lzma
 import os
 import re
 import subprocess
@@ -28,10 +31,11 @@ _IMAGE_COMMENT = re.compile(
     r"# https?://snapshot\.debian\.org/archive/(debian|debian-security)/(\S+)\s*")
 _POLICY_HEADER = re.compile(r"(\S+):")
 _POLICY_CANDIDATE = re.compile(r"  Candidate: (.*)")
-_MR_TIMEOUT = 30  # seconds per socket operation; the step's timeout-minutes bounds the whole
-_MR_LIMIT = 1024 * 1024  # bytes; a real answer is a few KiB
+_TIMEOUT = 30  # seconds per socket operation; the step's timeout-minutes bounds the whole
+_LIMIT = 1024 * 1024  # bytes; a full proposed-updates index is 260 KiB
+_INDEX_LIMIT = 16 * 1024 * 1024  # bytes; that index expands to 2 MiB
 _SUITES = {"debian": "trixie trixie-updates", "debian-security": "trixie-security"}
-# A debian first_seen is the upload to proposed-updates, before the other two suites carry it.
+# An upload to debian is in proposed-updates before the other two suites carry it.
 _LATER_SUITES = {**_SUITES, "debian": "trixie trixie-updates trixie-proposed-updates"}
 _STANZA = """Types: deb
 URIs: https://snapshot.debian.org/archive/{archive}/{snapshot}
@@ -77,13 +81,13 @@ def _archive_snapshot(archive: object, stamp: object) -> bool:
 
 def sources(snapshot: str, seen: str | None = None) -> str:
     """Both archives at the image's snapshot, then the archive `first_seen` printed at its
-    own snapshot when that is later, so apt can reach libc6-dbg at the image's libc6."""
+    own snapshot when those two lack it, so apt can reach libc6-dbg at the image's libc6."""
     stanzas = [(archive, snapshot, suites) for archive, suites in _SUITES.items()]
     if seen is not None:
         archive, _, stamp = seen.partition("/")
         if not _archive_snapshot(archive, stamp):
             raise PinsError(f"--first-seen {seen!r} is not <archive>/<snapshot timestamp>")
-        if stamp > snapshot:
+        if stamp > snapshot or (archive, stamp) == ("debian", snapshot):
             stanzas.append((archive, stamp, _LATER_SUITES[archive]))
     return "\n".join(_STANZA.format(archive=archive, snapshot=stamp, suites=suites)
                      for archive, stamp, suites in stanzas)
@@ -100,24 +104,46 @@ def _tool(argv: Sequence[str]) -> str:
     return done.stdout
 
 
-def _fetch(url: str) -> Any:
+def _fetch(url: str) -> bytes:
     try:
-        with urllib.request.urlopen(url, timeout=_MR_TIMEOUT) as response:
-            body = response.read(_MR_LIMIT + 1)
+        with urllib.request.urlopen(url, timeout=_TIMEOUT) as response:
+            body = response.read(_LIMIT + 1)
     except (OSError, http.client.HTTPException) as error:
         raise PinsError(f"{url}: {error!r}") from error
-    if len(body) > _MR_LIMIT:
-        raise PinsError(f"{url}: the answer is larger than {_MR_LIMIT} bytes")
+    if len(body) > _LIMIT:
+        raise PinsError(f"{url}: the answer is larger than {_LIMIT} bytes")
+    return body
+
+
+def _fetch_json(url: str) -> Any:
+    body = _fetch(url)
     try:
         return json.loads(body)
     except (ValueError, RecursionError) as error:
         raise PinsError(f"{url}: the answer is not JSON: {error}") from error
 
 
-def first_seen() -> str:
-    """`<archive>/<timestamp>`: the earliest snapshot that carried libc6-dbg at the image's
-    libc6 for its architecture, in debian-security whenever it lists the file, since its
-    first_seen is when trixie-security carried it; otherwise in debian."""
+def _in_proposed_updates(snapshot: str, architecture: str, version: str) -> bool:
+    url = (f"https://snapshot.debian.org/archive/debian/{snapshot}/dists/"
+           f"trixie-proposed-updates/main/binary-{architecture}/Packages.xz")
+    body = _fetch(url)
+    try:
+        with lzma.open(io.BytesIO(body), format=lzma.FORMAT_XZ) as index:
+            raw = index.read(_INDEX_LIMIT + 1)
+        if len(raw) > _INDEX_LIMIT:
+            raise PinsError(f"{url}: the index expands past {_INDEX_LIMIT} bytes")
+        text = raw.decode()
+    except (lzma.LZMAError, EOFError, UnicodeDecodeError) as error:
+        raise PinsError(f"{url}: the answer is not xz text: {error}") from error
+    wanted = {"Package: libc6-dbg", f"Version: {version}"}
+    return any(wanted <= set(stanza.split("\n")) for stanza in text.split("\n\n"))
+
+
+def first_seen(snapshot: str) -> str:
+    """`<archive>/<timestamp>` of a snapshot that carries libc6-dbg at the image's libc6 for
+    its architecture: the earliest in debian-security if that lists the file, since its
+    first_seen is when trixie-security carried it; otherwise the earliest in debian, or the
+    image's own snapshot when proposed-updates carries it there."""
     found = _tool(["dpkg-query", "-W", "-f=${source:Package} ${source:Version} ${Version}",
                    "libc6"])
     fields = found.split(" ")
@@ -128,10 +154,11 @@ def first_seen() -> str:
     architecture = _tool(["dpkg", "--print-architecture"]).strip()
     if not _ARCHITECTURE.fullmatch(architecture):
         raise PinsError(f"dpkg architecture {architecture!r} is not a Debian architecture")
+    installed = fields[2]
     source, source_version, version = (urllib.parse.quote(field, safe="") for field in fields)
     url = (f"https://snapshot.debian.org/mr/package/{source}/{source_version}/binfiles/"
            f"libc6-dbg/{version}?fileinfo=1")
-    answer = _fetch(url)
+    answer = _fetch_json(url)
     try:
         hashes = [item["hash"] for item in answer["result"]
                   if item["architecture"] == architecture]
@@ -146,6 +173,9 @@ def first_seen() -> str:
             raise PinsError(f"{url}: {archive!r} at {stamp!r} is not a snapshot archive "
                             f"and timestamp")
     stamp, archive = min(seen, key=lambda entry: (entry[1] != "debian-security", entry[0]))
+    if (archive == "debian" and stamp <= snapshot
+            and _in_proposed_updates(snapshot, architecture, installed)):
+        stamp = snapshot
     return f"{archive}/{stamp}"
 
 
@@ -181,7 +211,7 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("snapshot").add_argument("sources", type=Path)
-    commands.add_parser("first-seen")
+    commands.add_parser("first-seen").add_argument("--snapshot", required=True)
     source = commands.add_parser("sources")
     source.add_argument("--snapshot", required=True)
     source.add_argument("--first-seen")
@@ -192,13 +222,14 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
+        if (args.command in ("first-seen", "sources")
+                and not _TIMESTAMP.fullmatch(args.snapshot)):
+            raise PinsError(f"--snapshot {args.snapshot!r} is not a snapshot timestamp")
         if args.command == "snapshot":
             print(image_snapshot(args.sources))
         elif args.command == "first-seen":
-            print(first_seen())
+            print(first_seen(args.snapshot))
         elif args.command == "sources":
-            if not _TIMESTAMP.fullmatch(args.snapshot):
-                raise PinsError(f"--snapshot {args.snapshot!r} is not a snapshot timestamp")
             sys.stdout.write(sources(args.snapshot, args.first_seen))
         else:
             print(packages())
