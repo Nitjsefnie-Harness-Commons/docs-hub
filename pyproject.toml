@@ -44,3 +44,6 @@ version = { attr = "docs_hub_cli.__version__" }
 pythonpath = ["."]
 testpaths = ["tests"]
 markers = ["portable: needs no database; tests.yml runs these on Windows, macOS and Linux"]
+# Above the longest timeout inside a test (120 s), so that one reports first.
+faulthandler_timeout = 180
+faulthandler_exit_on_timeout = true
