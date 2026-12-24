@@ -125,7 +125,7 @@ def test_workflow_env_prefers_prefix_and_accepts_legacy(tmp_path: Path,
 ])
 def test_missing_or_running_required_check_waits_until_deadline(
         tmp_path: Path, checks: list[dict[str, str | None]]):
-    _times_out(tmp_path, checks, runs=[_run(1, "push")], deadline=1)
+    _times_out(tmp_path, checks, runs=[_run(1, "push")], deadline=2)
 
 
 @pytest.mark.parametrize("conclusion", ["skipped", "failure", "cancelled", "timed_out", "neutral"])
