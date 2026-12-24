@@ -479,12 +479,14 @@
         4.22,
         6.45,
         8.32,
-        14.51
+        14.51,
+        8.79
       ],
       "tests/test_budget_raise_rebaseline.py": [
         14.37,
         24.51,
-        31.64
+        31.64,
+        17.58
       ],
       "tests/test_budget_raise_transitions.py": [
         9.6,
@@ -493,7 +495,8 @@
       "tests/test_ci_gate.py": [
         2.34,
         3.36,
-        5.17
+        5.17,
+        1.93
       ],
       "tests/test_cli.py": [
         2.54,
@@ -595,7 +598,8 @@
         3.2,
         4.79,
         6.58,
-        10.52
+        10.52,
+        8.24
       ],
       "tests/test_speed_rebaseline_push.py": [
         6.53,
@@ -663,7 +667,8 @@
       "tests/test_budget_raise_push.py": [
         3.58,
         2.48,
-        8.53
+        8.53,
+        8.87
       ],
       "tests/test_budget_raise_rebaseline.py": [
         18.59,
@@ -767,7 +772,8 @@
         4.57,
         3.22,
         7.36,
-        10.4
+        10.4,
+        8.09
       ],
       "tests/test_speed_rebaseline_push.py": [
         6.2,
