@@ -121,7 +121,8 @@
       ],
       "tests/test_speed_pins.py": [
         0.58,
-        1.61
+        1.61,
+        2.35
       ],
       "tests/test_speed_rebaseline.py": [
         0.0
@@ -134,6 +135,9 @@
       ],
       "tests/test_speed_workflow.py": [
         0.0
+      ],
+      "tests/test_stalled_test.py": [
+        2.01
       ],
       "tests/test_storage.py": [
         0.0
@@ -281,6 +285,9 @@
       ],
       "tests/test_speed_workflow.py": [
         0.0
+      ],
+      "tests/test_stalled_test.py": [
+        2.06
       ],
       "tests/test_storage.py": [
         0.0
@@ -478,7 +485,8 @@
       ],
       "tests/test_budget_raise_matrix.py": [
         7.9,
-        11.79
+        11.79,
+        6.82
       ],
       "tests/test_budget_raise_push.py": [
         2.61,
@@ -494,18 +502,21 @@
         14.37,
         24.51,
         31.64,
-        17.58
+        17.58,
+        14.54
       ],
       "tests/test_budget_raise_transitions.py": [
         9.6,
         15.43,
-        8.36
+        8.36,
+        13.39
       ],
       "tests/test_ci_gate.py": [
         2.34,
         3.36,
         5.17,
-        1.93
+        1.93,
+        1.38
       ],
       "tests/test_cli.py": [
         2.54,
@@ -559,7 +570,8 @@
         3.57,
         2.56,
         4.66,
-        6.94
+        6.94,
+        2.64
       ],
       "tests/test_render.py": [
         0.11
@@ -612,12 +624,14 @@
         10.52,
         8.24,
         9.61,
-        14.26
+        14.26,
+        10.56
       ],
       "tests/test_speed_rebaseline_push.py": [
         6.53,
         4.35,
-        7.51
+        7.51,
+        4.64
       ],
       "tests/test_speed_tree.py": [
         4.78,
@@ -629,7 +643,8 @@
         4.85,
         6.23,
         6.43,
-        6.15
+        6.15,
+        3.94
       ],
       "tests/test_stalled_test.py": [
         1.85
