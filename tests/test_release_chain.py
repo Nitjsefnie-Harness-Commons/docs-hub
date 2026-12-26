@@ -185,14 +185,14 @@ def test_dependabot_docker_ignore_uses_update_types():
                          "update-types": ["version-update:semver-major"]}]
 
 
-def test_dependabot_groups_every_pip_version_update_into_one_pull_request():
-    # One group: a week's speed-lock bumps need one rebaseline. No applies-to leaves
-    # security updates ungrouped.
+def test_dependabot_groups_pip_version_and_security_updates():
+    # One group per update kind: a batch of speed-lock bumps needs one rebaseline.
     updates = yaml.safe_load(
         (_REPO / ".github/dependabot.yml").read_text(encoding="utf-8"))["updates"]
     pip = [entry for entry in updates if entry["package-ecosystem"] == "pip"]
     assert [entry["directory"] for entry in pip] == ["/"]
-    assert pip[0]["groups"] == {"pip": {"patterns": ["*"]}}
+    assert pip[0]["groups"] == {"pip": {"patterns": ["*"]}, "pip-security": {
+        "applies-to": "security-updates", "patterns": ["*"]}}
 
 
 @pytest.mark.parametrize("major", [16, 17])

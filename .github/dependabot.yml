@@ -25,6 +25,10 @@ updates:
       pip:
         patterns:
           - "*"
+      pip-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
 
   # Nothing here is served to a browser, so a bump only affects the eslint
   # and app.js test jobs.
