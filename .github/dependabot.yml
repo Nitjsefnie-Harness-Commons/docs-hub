@@ -39,6 +39,14 @@ updates:
     commit-message:
       prefix: "build"
       include: scope
+    groups:
+      npm:
+        patterns:
+          - "*"
+      npm-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
 
   # A SHA pin does not move on its own, so this
   # entry is not optional: without Dependabot a SHA pin stays frozen.
