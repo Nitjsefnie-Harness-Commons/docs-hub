@@ -167,7 +167,7 @@ Where these workflows differ from the sibling repositories', on purpose:
 
 - `secrets` and `codeql` have no `push` or `pull_request` trigger, since
   `ci gate` calls them, and their concurrency groups carry the event name so
-  that a scheduled or dispatched run never shares a group with a gate leg.
+  that a scheduled run never shares a group with a gate leg.
 - `audit` names the six manifests and audits each by its own hashes
   (`require-hashes`), and adds npm for `package-lock.json`.
 - `lint` keeps one job per tool, so a failure says which one found it, and
