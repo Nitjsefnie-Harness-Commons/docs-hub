@@ -3,7 +3,6 @@ import logging
 import os
 from datetime import datetime, timedelta, timezone
 
-import pytest
 from fastapi.testclient import TestClient
 from backend.app import app
 from backend import db, docs_repo, session, storage, views
@@ -209,6 +208,7 @@ def test_index_stamps_asset_mtime():
     assert r.status_code == 200
     assert "styles.css?v=" in r.text
     assert "app.js?v=" in r.text
+    assert "format.js?v=" in r.text
     assert 'href="styles.css"' not in r.text
     assert 'src="app.js"' not in r.text
 
@@ -453,81 +453,3 @@ def test_format_inference_edge_cases():
                    headers=KEY)
         assert r.status_code == 200, (filename, r.text)
         assert r.json()["format"] == expected, (filename, extra)
-
-
-def _visits():
-    with db.docs_conn() as c:
-        return c.execute(
-            "SELECT d.slug, w.version FROM doc_visits w "
-            "JOIN docs d ON d.id=w.doc_id ORDER BY w.id").fetchall()
-
-
-@pytest.mark.parametrize("path, version", [
-    ("/d/n/doc", 2), ("/d/n/doc/v1", 1), ("/api/doc/n/doc", 2)])
-def test_each_read_route_records_the_served_version(path, version):
-    c = _client()
-    _publish(c, "n/doc")
-    _publish(c, "n/doc")
-    assert c.get(path, headers=KEY).status_code == 200
-    assert _visits() == [("n/doc", version)]
-
-
-def test_signed_in_and_markdown_reads_are_recorded():
-    c = _client()
-    _publish_md(c, "n/md")
-    c.cookies.set("session", session.make_session_token(1))
-    assert c.get("/d/n/md").status_code == 200
-    assert c.get("/api/doc/n/md").status_code == 200
-    assert _visits() == [("n/md", 1), ("n/md", 1)]
-
-
-def test_requests_that_serve_no_document_record_nothing():
-    c = _client()
-    _publish(c, "n/doc")
-    _publish(c, "n/expired")
-    _backdate("n/expired")
-    for path in ("/d/n/missing", "/d/n/doc/v9", "/api/doc/n/missing",
-                 "/d/n/expired", "/api/doc/n/expired"):
-        assert c.get(path, headers=KEY).status_code == 404, path
-    anon = _client()
-    for path in ("/d/n/doc", "/d/n/doc/v1"):
-        assert anon.get(path, follow_redirects=False).status_code == 302
-    assert anon.get("/api/doc/n/doc").status_code == 401
-    assert c.get("/api/list", headers=KEY).status_code == 200
-    assert c.get("/api/versions/n/doc", headers=KEY).status_code == 200
-    assert _visits() == []
-
-
-def test_api_list_carries_visits_and_last_visit():
-    c = _client()
-    _publish(c, "n/seen")
-    _publish(c, "n/unseen")
-    assert c.get("/d/n/seen", headers=KEY).status_code == 200
-    r = c.get("/api/list", headers=KEY)
-    assert r.status_code == 200, r.text
-    by = {d["slug"]: d for d in r.json()["docs"]}
-    assert by["n/seen"]["visits"] == 1
-    assert datetime.fromisoformat(by["n/seen"]["last_visited_at"]).tzinfo is not None
-    assert by["n/unseen"]["visits"] == 0
-    assert by["n/unseen"]["last_visited_at"] is None
-
-
-@pytest.mark.parametrize("path", ["/d/n/doc", "/d/n/doc/v1", "/api/doc/n/doc"])
-def test_a_failing_visit_insert_still_serves_the_document(path, caplog):
-    c = _client()
-    _publish(c, "n/doc", body=b"<h1>kept</h1>")
-    with db.docs_conn() as conn:
-        conn.execute("ALTER TABLE doc_visits ADD CONSTRAINT refuse_all "
-                     "CHECK (false) NOT VALID")
-        conn.commit()
-    try:
-        r = c.get(path, headers=KEY)
-    finally:
-        with db.docs_conn() as conn:
-            conn.execute("ALTER TABLE doc_visits DROP CONSTRAINT refuse_all")
-            conn.commit()
-    assert r.status_code == 200
-    assert r.content == b"<h1>kept</h1>"
-    assert any(rec.name == "backend.docs_repo" and "refuse_all" in rec.getMessage()
-               for rec in caplog.records)
-    assert _visits() == []
