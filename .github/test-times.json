@@ -736,7 +736,8 @@
         8.53,
         8.87,
         10.09,
-        11.45
+        11.45,
+        13.36
       ],
       "tests/test_budget_raise_rebaseline.py": [
         18.59,
