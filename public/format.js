@@ -1,4 +1,3 @@
-// Display formatting for app.js; index.html loads this first, as a plain script.
 /* exported fmtBytes, relTime, relUntil, absTime, esc, formatChip, visitMeta */
 
 function fmtBytes(n) {

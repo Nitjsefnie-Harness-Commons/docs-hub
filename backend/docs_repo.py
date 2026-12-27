@@ -172,8 +172,7 @@ def get_latest(slug: str) -> dict | None:
 
 
 def record_visit(slug: str, doc_id: int, version: int) -> None:
-    # Keyed on the id that was read: a slug purged and republished since then
-    # has a new one. A lost visit must never cost the reader the document.
+    # Keyed on the id that was read, so a republished slug never inherits it.
     try:
         with db.docs_conn() as c:
             c.execute("INSERT INTO doc_visits (doc_id, version) VALUES (%s,%s)",
