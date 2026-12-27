@@ -10,10 +10,6 @@ versions browsable.
 Built and deployed — the server is live at `https://docs.nitjsefni.eu`.
 
 - Spec: `docs/superpowers/specs/2026-05-21-docs-hub-design.md`
-- Plan: `docs/superpowers/plans/2026-05-21-docs-hub.md` — 13 TDD tasks
-
-Build the project by executing the plan task-by-task (superpowers
-`subagent-driven-development` or `executing-plans`).
 
 ## Layout
 
