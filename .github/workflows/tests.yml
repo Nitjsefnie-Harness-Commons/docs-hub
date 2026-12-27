@@ -235,7 +235,7 @@ jobs:
           runner: node
           tests: tests/app_js.test.mjs
           times: .github/test-times.json
-          # The gated cell, so report gates app.js beside the Python suite.
+          # The gated cell, so report gates it beside the Python suite.
           cell: ubuntu-latest-py3.15-pg17
           name: ubuntu-latest-py3.15-pg17-app-js
-          javascript: public/app.js
+          javascript: public/*.js
