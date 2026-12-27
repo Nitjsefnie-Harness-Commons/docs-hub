@@ -5,6 +5,8 @@
 //   #/d/<slug>/v<n>     → doc viewer at specific version
 //   #/d/<slug>/versions → version history
 
+/* global fmtBytes, relTime, relUntil, absTime, esc, formatChip, visitMeta */
+
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
@@ -79,67 +81,7 @@ async function loadWhoami() {
 
 // ─────────────────────────── utilities ───────────────────────────
 
-function fmtBytes(n) {
-  if (n < 1024) return n + ' b';
-  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' kb';
-  return (n / (1024 * 1024)).toFixed(2) + ' mb';
-}
-
-function relTime(iso) {
-  const t = new Date(iso).getTime();
-  const now = Date.now();
-  const d = Math.max(0, now - t);
-  const mins = d / 60_000;
-  if (mins < 1) return 'just now';
-  if (mins < 60) return Math.round(mins) + 'm ago';
-  const hours = mins / 60;
-  if (hours < 24) return Math.round(hours) + 'h ago';
-  const days = hours / 24;
-  if (days < 14) return Math.round(days) + 'd ago';
-  if (days < 60) return Math.round(days / 7) + 'w ago';
-  return Math.round(days / 30) + 'mo ago';
-}
-
-function relUntil(iso) {
-  const t = new Date(iso).getTime();
-  if (Number.isNaN(t)) return '';
-  const d = t - Date.now();
-  if (d <= 0) return 'expired';
-  const mins = d / 60_000;
-  if (mins < 1) return 'in <1m';
-  if (mins < 60) return 'in ' + Math.round(mins) + 'm';
-  const hours = mins / 60;
-  if (hours < 24) return 'in ' + Math.round(hours) + 'h';
-  const days = hours / 24;
-  if (days < 14) return 'in ' + Math.round(days) + 'd';
-  return 'in ' + Math.round(days / 7) + 'w';
-}
-
-function absTime(iso) {
-  const d = new Date(iso);
-  const pad = (n) => String(n).padStart(2, '0');
-  return (
-    d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()) +
-    ' ' + pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes())
-  );
-}
-
-function esc(s) {
-  return String(s ?? '').replace(/[&<>"']/g, (c) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  })[c]);
-}
-
 function uniq(arr) { return [...new Set(arr)]; }
-
-// The chip marking a Markdown version. It takes a FORMAT rather than a doc
-// because a slug's history may mix formats: every caller passes the format of
-// the version actually on screen, which for the index row is the latest one.
-function formatChip(format) {
-  return format === 'markdown'
-    ? '<span class="fmt" title="Markdown source, rendered by the hub">md</span>'
-    : '';
-}
 
 // ─────────────────────────── filter state ───────────────────────────
 
@@ -365,12 +307,6 @@ function wireIndex(searchWasFocused, sortWasFocused) {
   if (sortWasFocused) {
     $(`button[data-sort="${sortWasFocused}"]`)?.focus();
   }
-}
-
-function visitMeta(doc) {
-  const count = doc.visits + (doc.visits === 1 ? ' visit' : ' visits');
-  if (!doc.last_visited_at) return count;
-  return `${count} · <span title="${esc(absTime(doc.last_visited_at))} UTC">last ${esc(relTime(doc.last_visited_at))}</span>`;
 }
 
 function renderDocViewer(slug, requestedVersion) {

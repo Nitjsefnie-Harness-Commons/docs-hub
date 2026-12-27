@@ -263,10 +263,8 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 0; }
 .docs-table td.proj { color: var(--text-dim); white-space: nowrap; }
 .docs-table td.agent { color: var(--text-dim); white-space: nowrap; }
 .docs-table td.upd .rel { color: var(--text); }
-.docs-table td.upd .abs { color: var(--text-faint); font-size: 10.5px; display: block; margin-top: 2px; }
-.docs-table td.size { color: var(--text-faint); text-align: right; white-space: nowrap; }
-.docs-table td.visits { color: var(--text-faint); text-align: right; white-space: nowrap; }
-.docs-table td.visits .last { font-size: 10.5px; display: block; margin-top: 2px; }
+.docs-table td.upd .abs, .docs-table td.visits .last { color: var(--text-faint); font-size: 10.5px; display: block; margin-top: 2px; }
+.docs-table td.size, .docs-table td.visits { color: var(--text-faint); text-align: right; white-space: nowrap; }
 .docs-table td.ver { white-space: nowrap; }
 .docs-table td.ver .v {
   color: var(--accent);

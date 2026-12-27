@@ -43,6 +43,7 @@ def test_index_labels_name_their_selects(name: str) -> None:
 @pytest.mark.parametrize("key, label", [
     ("title", "Title / Slug"), ("project", "Project"), ("tags", "Tags"),
     ("agent", "Agent"), ("updated", "Updated"), ("version", "Ver"), ("size", "Size"),
+    ("visits", "Visits"),
 ])
 def test_index_sort_heading_has_a_native_button(key: str, label: str) -> None:
     script = (Path(__file__).resolve().parent.parent / "public" / "app.js").read_text(
@@ -99,7 +100,7 @@ def test_index_sort_buttons_keep_the_arrow_and_empty_row_span() -> None:
     script = (Path(__file__).resolve().parent.parent / "public" / "app.js").read_text(
         encoding="utf-8")
     headers = script.split("const headers = [", 1)[1].split("];", 1)[0]
-    assert len(re.findall(r"key: '([^']+)'", headers)) == 7
+    assert len(re.findall(r"key: '([^']+)'", headers)) == 8
     template = script.split("const headHtml = headers", 1)[1].split("const rowHtml", 1)[0]
     assert re.search(r'<button\b[^>]*>.*<span class="arrow">\$\{glyph\}</span></button>',
                      template)

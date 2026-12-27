@@ -211,7 +211,6 @@ def list_docs(project: str | None = None, agent: str | None = None) -> list[dict
         "v.format, w.visits, w.last_visited_at "
         "FROM docs d JOIN doc_versions v "
         "ON v.doc_id=d.id AND v.version=d.latest_version "
-        # An ungrouped aggregate: exactly one row per doc, visited or not.
         "CROSS JOIN LATERAL (SELECT count(*) AS visits, "
         "max(visited_at) AS last_visited_at "
         "FROM doc_visits WHERE doc_id=d.id) w"
