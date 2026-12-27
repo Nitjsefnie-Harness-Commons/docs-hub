@@ -24,6 +24,15 @@ CREATE TABLE IF NOT EXISTS doc_versions (
     UNIQUE (doc_id, version)
 );
 
+CREATE TABLE IF NOT EXISTS doc_visits (
+    id          BIGSERIAL PRIMARY KEY,
+    doc_id      INT NOT NULL REFERENCES docs(id) ON DELETE CASCADE,
+    version     INT NOT NULL,
+    visited_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 CREATE INDEX IF NOT EXISTS idx_docs_project ON docs(project);
 CREATE INDEX IF NOT EXISTS idx_docs_expires_at ON docs(expires_at)
     WHERE expires_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_doc_visits_doc_id_visited_at
+    ON doc_visits(doc_id, visited_at);

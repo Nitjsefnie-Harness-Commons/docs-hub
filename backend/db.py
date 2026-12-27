@@ -90,6 +90,17 @@ def migrate() -> None:
             "CREATE INDEX IF NOT EXISTS idx_docs_expires_at ON docs(expires_at) "
             "WHERE expires_at IS NOT NULL"
         )
+        c.execute(
+            "CREATE TABLE IF NOT EXISTS doc_visits ("
+            "id bigserial PRIMARY KEY, "
+            "doc_id int NOT NULL REFERENCES docs(id) ON DELETE CASCADE, "
+            "version int NOT NULL, "
+            "visited_at timestamptz NOT NULL DEFAULT now())"
+        )
+        c.execute(
+            "CREATE INDEX IF NOT EXISTS idx_doc_visits_doc_id_visited_at "
+            "ON doc_visits(doc_id, visited_at)"
+        )
         c.commit()
 
 

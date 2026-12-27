@@ -28,13 +28,16 @@ async def index() -> HTMLResponse:
     return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
 
-def _serve(doc: dict) -> HTMLResponse:
+def _serve(slug: str, doc: dict) -> HTMLResponse:
     # The CSP sandbox strips the trusted HTML's authority to act with the
     # viewer's session while still allowing scripts.
     headers = {"Content-Security-Policy": ARTIFACT_CSP}
+    body = doc["html"]
     if doc["format"] == "markdown":
-        return HTMLResponse(render.render_markdown(doc["html"], doc["title"]), headers=headers)
-    return HTMLResponse(doc["html"], headers=headers)
+        body = render.render_markdown(body, doc["title"])
+    resp = HTMLResponse(body, headers=headers)
+    docs_repo.record_visit(slug, doc["doc_id"], doc["version"])
+    return resp
 
 
 class _Int10Convertor(IntegerConvertor):
@@ -50,7 +53,7 @@ async def render_version(slug: str, version: int) -> Response:
     doc = await run_db(docs_repo.get_version, slug, version)
     if doc is None:
         return Response("Not found", status_code=404, media_type="text/plain")
-    return await run_db(_serve, doc)
+    return await run_db(_serve, slug, doc)
 
 
 @router.get("/d/{slug:path}")
@@ -58,7 +61,7 @@ async def render_latest(request: Request, slug: str) -> Response:
     doc = await run_db(docs_repo.get_latest, slug)
     if doc is None:
         return Response("Not found", status_code=404, media_type="text/plain")
-    resp = await run_db(_serve, doc)
+    resp = await run_db(_serve, slug, doc)
     if getattr(request.state, "principal", None) == "anonymous":
         # body may be a memoryview.
         resp.body = privacy.inject_link(bytes(resp.body))

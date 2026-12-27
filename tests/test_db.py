@@ -171,3 +171,29 @@ def test_migrate_adds_expires_at_to_a_table_that_already_has_rows():
             "AND tablename='docs' AND indexname='idx_docs_expires_at'"
         ).fetchone()
     assert idx is not None
+
+
+def test_migrate_creates_doc_visits_on_a_database_that_lacks_it():
+    with db.docs_conn() as c:
+        c.execute("DROP TABLE IF EXISTS doc_visits")
+        c.commit()
+    try:
+        # Twice: migrate() re-runs at every startup.
+        db.migrate()
+        db.migrate()
+    finally:
+        db.migrate()
+
+    assert _column("doc_visits", "visited_at") == (
+        "timestamp with time zone", "now()", "NO")
+    with db.docs_conn() as c:
+        idx = c.execute(
+            "SELECT indexdef FROM pg_indexes WHERE schemaname='public' "
+            "AND indexname='idx_doc_visits_doc_id_visited_at'"
+        ).fetchone()
+        fk = c.execute(
+            "SELECT confdeltype FROM pg_constraint "
+            "WHERE conrelid='doc_visits'::regclass AND contype='f'"
+        ).fetchone()
+    assert idx is not None and "(doc_id, visited_at)" in idx[0]
+    assert fk is not None and fk[0] == "c"

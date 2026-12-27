@@ -66,6 +66,7 @@ async def get_doc(slug: str) -> Response:
     doc = await run_db(docs_repo.get_latest, slug)
     if doc is None:
         return JSONResponse({"ok": False, "error": "not found"}, status_code=404)
+    await run_db(docs_repo.record_visit, slug, doc["doc_id"], doc["version"])
     if doc["format"] == "markdown":
         # nosniff: a browser must never sniff agent-authored markdown into HTML.
         return Response(doc["html"], media_type="text/markdown; charset=utf-8",
@@ -95,6 +96,8 @@ async def api_list(project: str = "", agent: str = "") -> JSONResponse:
         d["updated_at"] = d["updated_at"].isoformat()
         if d["expires_at"] is not None:
             d["expires_at"] = d["expires_at"].isoformat()
+        if d["last_visited_at"] is not None:
+            d["last_visited_at"] = d["last_visited_at"].isoformat()
     return JSONResponse({"ok": True, "docs": docs})
 
 

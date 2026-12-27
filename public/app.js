@@ -150,7 +150,7 @@ const FILTER = {
 
 const SORT_DEFAULT_DIR = {
   title: 'asc', slug: 'asc', project: 'asc', tags: 'desc',
-  agent: 'asc', updated: 'desc', version: 'desc', size: 'desc',
+  agent: 'asc', updated: 'desc', version: 'desc', size: 'desc', visits: 'desc',
 };
 
 function setSort(key) {
@@ -185,6 +185,7 @@ function applyFilters(docs) {
     updated: (a, b) => new Date(a.updated_at) - new Date(b.updated_at),
     version: (a, b) => a.latest_version - b.latest_version,
     size:    (a, b) => sizeOf(a) - sizeOf(b),
+    visits:  (a, b) => a.visits - b.visits,
   }[FILTER.sort] || (() => 0);
   out.sort((a, b) => dir * cmp(a, b));
   return out;
@@ -240,6 +241,7 @@ function renderIndex() {
     { key: 'updated', label: 'Updated' },
     { key: 'version', label: 'Ver' },
     { key: 'size',    label: 'Size', align: 'right' },
+    { key: 'visits',  label: 'Visits', align: 'right' },
   ];
 
   const headHtml = headers
@@ -281,6 +283,10 @@ function renderIndex() {
                 <a class="hist" href="#/d/${esc(d.slug)}/versions" title="version history">log →</a>
               </td>
               <td class="size tnum">${size}</td>
+              <td class="visits tnum">
+                <span class="count">${d.visits}</span>
+                ${d.last_visited_at ? `<span class="last" title="${esc(absTime(d.last_visited_at))} UTC">${esc(relTime(d.last_visited_at))}</span>` : ''}
+              </td>
             </tr>
           `;
         })
@@ -361,6 +367,12 @@ function wireIndex(searchWasFocused, sortWasFocused) {
   }
 }
 
+function visitMeta(doc) {
+  const count = doc.visits + (doc.visits === 1 ? ' visit' : ' visits');
+  if (!doc.last_visited_at) return count;
+  return `${count} · <span title="${esc(absTime(doc.last_visited_at))} UTC">last ${esc(relTime(doc.last_visited_at))}</span>`;
+}
+
 function renderDocViewer(slug, requestedVersion) {
   const doc = (_docs || []).find((d) => d.slug === slug);
   if (!doc) return renderNotFound('/d/' + slug);
@@ -401,6 +413,8 @@ function renderDocViewer(slug, requestedVersion) {
             <span>${fmtBytes(v.byte_size)}</span>
             <span class="dot">·</span>
             <span title="${esc(v.sha256)}">sha ${esc(v.sha256.slice(0, 10))}…</span>
+            <span class="dot">·</span>
+            <span id="visit-meta">${visitMeta(doc)}</span>
           </div>
         </div>
         <div class="actions">
@@ -588,7 +602,8 @@ function sigIndex() {
   // '|' / '\n' are safe delimiters: slugs and ISO timestamps never contain them.
   return (_docs || [])
     .map((d) => d.slug + '|' + d.latest_version + '|' + d.updated_at +
-                '|' + (d.expires_at || ''))
+                '|' + (d.expires_at || '') +
+                '|' + d.visits + '|' + (d.last_visited_at || ''))
     .join('\n');
 }
 
@@ -607,6 +622,13 @@ function sigViewer(route) {
   // The public flag is part of the signature so a poll picks up toggles.
   return String(route.version ?? (doc && doc.latest_version) ?? '?') +
     '|' + (doc && doc.public ? 'pub' : 'priv');
+}
+
+// sigViewer leaves the visit figures out: a re-render reloads the iframe, itself a visit, forever.
+function refreshVisitMeta(slug) {
+  const el = $('#visit-meta');
+  const doc = (_docs || []).find((d) => d.slug === slug);
+  if (el && doc) el.innerHTML = visitMeta(doc);
 }
 
 function currentSig(route) {
@@ -704,6 +726,7 @@ async function pollTick() {
     } else if (route.name === 'viewer') {
       await loadDocs(true);                      // refreshes latest_version
       await loadVersions(route.slug, true);      // refreshes the new version object
+      refreshVisitMeta(route.slug);
       maybeRerender(sigViewer(route));           // resolved DISPLAYED version only
     } else if (route.name === 'versions') {
       await loadDocs(true);
