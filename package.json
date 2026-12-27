@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "description": "CI lint and test tooling for public/. Not a build step: nothing here is bundled, minified or shipped -- public/ is served byte-for-byte.",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "scripts": {
     "lint": "eslint public tests"
   },

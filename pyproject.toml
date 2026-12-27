@@ -8,7 +8,8 @@ dynamic = ["version"]
 description = "Client CLI for docs.nitjsefni.eu — publish HTML artifacts and read them back"
 readme = "README.md"
 requires-python = ">=3.14"
-license = "MIT"
+license = "LicenseRef-MITNC-1.1"
+license-files = ["LICENSE", "LICENSES/*"]
 authors = [{ name = "Nitjsefnie" }]
 keywords = ["docs", "publishing", "cli", "agents"]
 classifiers = [
