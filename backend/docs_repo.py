@@ -6,6 +6,8 @@ import os
 import stat
 from typing import LiteralString
 
+import psycopg
+
 from backend import db, storage
 from backend.settings import required
 
@@ -131,7 +133,7 @@ def _version_row(slug: str, version: int) -> dict | None:
     with db.docs_conn() as c:
         row = c.execute(
             "SELECT v.version, v.posted_by, v.created_at, v.file_path, "
-            "v.byte_size, v.sha256, d.title, v.format "
+            "v.byte_size, v.sha256, d.title, v.format, d.id "
             "FROM doc_versions v JOIN docs d ON d.id=v.doc_id "
             f"WHERE d.slug=%s AND v.version=%s AND {_LIVE}",
             (slug, version),
@@ -141,7 +143,7 @@ def _version_row(slug: str, version: int) -> dict | None:
     return {
         "version": row[0], "posted_by": row[1], "created_at": row[2],
         "file_path": row[3], "byte_size": row[4], "sha256": row[5],
-        "title": row[6], "format": row[7],
+        "title": row[6], "format": row[7], "doc_id": row[8],
     }
 
 
@@ -169,6 +171,20 @@ def get_latest(slug: str) -> dict | None:
     return get_version(slug, row[0])
 
 
+def record_visit(slug: str, doc_id: int, version: int) -> None:
+    # Keyed on the id that was read: a slug purged and republished since then
+    # has a new one. A lost visit must never cost the reader the document.
+    try:
+        with db.docs_conn() as c:
+            c.execute("INSERT INTO doc_visits (doc_id, version) VALUES (%s,%s)",
+                      (doc_id, version))
+            c.commit()
+    except psycopg.Error as e:
+        _log.error("failed to record a visit of %r version %r: %r",
+                   slug.replace("\r", "").replace("\n", ""), version,
+                   str(e).replace("\r", "").replace("\n", ""))
+
+
 def is_public(slug: str) -> bool:
     with db.docs_conn() as c:
         row = c.execute(
@@ -192,9 +208,13 @@ def list_docs(project: str | None = None, agent: str | None = None) -> list[dict
     sql = (
         "SELECT d.slug, d.title, d.tags, d.project, d.updated_at, "
         "d.latest_version, v.posted_by, v.byte_size, d.public, d.expires_at, "
-        "v.format "
+        "v.format, w.visits, w.last_visited_at "
         "FROM docs d JOIN doc_versions v "
-        "ON v.doc_id=d.id AND v.version=d.latest_version"
+        "ON v.doc_id=d.id AND v.version=d.latest_version "
+        # An ungrouped aggregate: exactly one row per doc, visited or not.
+        "CROSS JOIN LATERAL (SELECT count(*) AS visits, "
+        "max(visited_at) AS last_visited_at "
+        "FROM doc_visits WHERE doc_id=d.id) w"
     )
     clauses: list[LiteralString] = [_LIVE]
     params: list = []
@@ -212,7 +232,7 @@ def list_docs(project: str | None = None, agent: str | None = None) -> list[dict
         {"slug": r[0], "title": r[1], "tags": r[2], "project": r[3],
          "updated_at": r[4], "latest_version": r[5], "posted_by": r[6],
          "byte_size": r[7], "public": r[8], "expires_at": r[9],
-         "format": r[10]}
+         "format": r[10], "visits": r[11], "last_visited_at": r[12]}
         for r in rows
     ]
 

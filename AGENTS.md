@@ -65,6 +65,13 @@ invocation keeps working unchanged.
   verbatim as `v<N>.md`; `backend/render.py` (markdown-it-py, raw HTML
   escaped) renders it on `/d/…` at serve time; `/api/doc/<slug>` returns the
   raw source as `text/markdown`.
+- Visits: one `doc_visits` row (document id, version, time) per document
+  served by `/d/<slug>`, `/d/<slug>/v<n>` or `/api/doc/<slug>`, whoever reads
+  it; no address, browser data or principal is stored. A failed insert is
+  logged and the document is still served. `list_docs` returns `visits` and
+  `last_visited_at` over all versions. The SPA's `sigViewer` leaves them out,
+  because a re-render reloads the iframe, which is itself a visit; a poll tick
+  updates the viewer's figures in place.
 - Served on local port 8084, behind nginx, Cloudflare-proxied.
 
 ## Development

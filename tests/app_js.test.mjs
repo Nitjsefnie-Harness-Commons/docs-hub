@@ -23,18 +23,31 @@ const API = {
       public: false,
       expires_at: null,
       format: 'html',
+      visits: 3,
+      last_visited_at: '2026-10-02T08:30:00+00:00',
+    }],
+  },
+  '/api/versions/plans/q4': {
+    ok: true,
+    versions: [{
+      version: 2,
+      posted_by: 'agent-a',
+      created_at: '2026-10-01T12:00:00+00:00',
+      byte_size: 2048,
+      sha256: 'a'.repeat(64),
+      format: 'html',
     }],
   },
 };
 
-function stubFetch(url) {
-  const body = API[url];
+function stubFetch(url, api = API) {
+  const body = api[url];
   return Promise.resolve(body
     ? new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } })
     : new Response('{}', { status: 404 }));
 }
 
-async function loadPage(hash) {
+async function loadPage(hash, api = API) {
   const dom = await JSDOM.fromFile(fileURLToPath(INDEX), {
     url: INDEX.href + hash,
     runScripts: 'dangerously',
@@ -44,7 +57,7 @@ async function loadPage(hash) {
       interceptors: [requestInterceptor(() => new Response('', { headers: { 'content-type': 'text/css' } }))],
     },
     beforeParse(window) {
-      window.fetch = stubFetch;
+      window.fetch = (url) => stubFetch(url, api);
     },
   });
   const app = dom.window.document.getElementById('app');
@@ -67,3 +80,58 @@ for (const [name, hash] of [['the empty hash', ''], ['the hash', '#/']]) {
     assert.equal(link.textContent, 'Q4 plan');
   });
 }
+
+test('the index shows the visit count and the last visit', async (t) => {
+  const api = structuredClone(API);
+  api['/api/list'].docs.push({
+    ...api['/api/list'].docs[0],
+    slug: 'plans/unread', title: 'Unread', visits: 0, last_visited_at: null,
+  });
+  const dom = await loadPage('#/', api);
+  t.after(() => dom.window.close());
+  const { document } = dom.window;
+  const cell = (slug) => document.querySelector(`a.t[href="#/d/${slug}"]`)
+    .closest('tr').querySelector('td.visits');
+  assert.equal(cell('plans/q4').querySelector('.count').textContent, '3');
+  assert.equal(cell('plans/q4').querySelector('.last').title, '2026-10-02 08:30 UTC');
+  assert.match(cell('plans/q4').querySelector('.last').textContent, /ago$/);
+  assert.equal(cell('plans/unread').textContent.trim(), '0');
+
+  const titles = () => [...document.querySelectorAll('a.t')].map((a) => a.textContent);
+  document.querySelector('button[data-sort="visits"]').click();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(titles(), ['Q4 plan', 'Unread']);
+  document.querySelector('button[data-sort="visits"]').click();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(titles(), ['Unread', 'Q4 plan']);
+});
+
+test('a poll tick refreshes the index when only the visit figures changed', async (t) => {
+  const api = structuredClone(API);
+  const dom = await loadPage('#/', api);
+  t.after(() => dom.window.close());
+  const { document } = dom.window;
+  api['/api/list'].docs[0].visits = 4;
+  await dom.window.pollTick();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(document.querySelector('td.visits .count').textContent, '4');
+});
+
+test('a poll tick updates the viewer visit figures without reloading the iframe', async (t) => {
+  const api = structuredClone(API);
+  Object.assign(api['/api/list'].docs[0], { visits: 0, last_visited_at: null });
+  const dom = await loadPage('#/d/plans/q4', api);
+  t.after(() => dom.window.close());
+  const { document } = dom.window;
+  const figures = () => document.querySelector('.docchrome .meta #visit-meta');
+  assert.equal(figures().textContent, '0 visits');
+  const frame = document.getElementById('artifact');
+
+  Object.assign(api['/api/list'].docs[0],
+    { visits: 1, last_visited_at: '2026-10-02T08:30:00+00:00' });
+  await dom.window.pollTick();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.match(figures().textContent, /^1 visit · last .+ ago$/);
+  assert.equal(figures().querySelector('[title]').title, '2026-10-02 08:30 UTC');
+  assert.equal(document.getElementById('artifact'), frame);
+});

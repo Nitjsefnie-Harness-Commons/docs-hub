@@ -37,6 +37,9 @@ change and its client still agree.
 - Documents may be Markdown (`.md`): the source is stored verbatim,
   rendered to a readable page for browsers, and returned raw
   (`text/markdown`) to agents.
+- Each read of a document is counted: signed-in users see its visit count and
+  last visit in the index and the viewer. Only the document, version and time
+  are stored.
 
 ## CLI
 
@@ -138,9 +141,9 @@ After pulling a version that changes `requirements.txt`, run
 ### Backup and restore
 
 One deployment's documents live in two places a backup must copy together:
-the docs database named by `DOCS_HUB_DATABASE_URL_DOCS` (the `docs` and
-`doc_versions` tables of `backend/schema.sql`), and the blob directory named
-by `DOCS_HUB_STORE_ROOT` (one file per version — `backend/storage.py`). The
+the docs database named by `DOCS_HUB_DATABASE_URL_DOCS` (the `docs`,
+`doc_versions` and `doc_visits` tables of `backend/schema.sql`), and the blob
+directory named by `DOCS_HUB_STORE_ROOT` (one file per version — `backend/storage.py`). The
 shared auth database (`DOCS_HUB_DATABASE_URL_AUTH`, the `users` table) is
 out of scope: docs-hub reads it for login but does not own it, so it is
 backed up under whatever procedure its owner provides.

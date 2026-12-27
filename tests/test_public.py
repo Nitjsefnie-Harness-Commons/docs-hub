@@ -229,3 +229,15 @@ def test_expired_public_doc_is_not_served_anonymously():
     r = _client().get("/d/pub/ttl", follow_redirects=False)
     assert r.status_code == 302
     assert r.headers["location"] == "/login"
+
+
+def test_anonymous_read_of_a_public_doc_counts():
+    c = _client()
+    _publish(c, "pub/counted", body=b"<h1>open</h1>")
+    _set_public(c, "pub/counted", True)
+    r = _client().get("/d/pub/counted")
+    assert r.status_code == 200
+    assert r.content == b"<h1>open</h1>"
+    d = c.get("/api/list", headers=KEY).json()["docs"][0]
+    assert d["visits"] == 1
+    assert d["last_visited_at"] is not None
