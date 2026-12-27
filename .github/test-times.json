@@ -303,6 +303,9 @@
       ],
       "tests/test_ttl.py": [
         0.0
+      ],
+      "tests/test_visits.py": [
+        0.0
       ]
     },
     "ubuntu-latest-py3.14-portable": {
@@ -485,7 +488,8 @@
       "tests/test_budget_raise.py": [
         7.01,
         9.5,
-        12.79
+        12.79,
+        6.69
       ],
       "tests/test_budget_raise_chains.py": [
         27.18,
@@ -496,7 +500,8 @@
         7.9,
         11.79,
         6.82,
-        10.88
+        10.88,
+        6.73
       ],
       "tests/test_budget_raise_push.py": [
         2.61,
@@ -515,7 +520,8 @@
         31.64,
         17.58,
         14.54,
-        22.72
+        22.72,
+        14.46
       ],
       "tests/test_budget_raise_transitions.py": [
         9.6,
@@ -535,7 +541,8 @@
         2.54,
         4.06,
         5.09,
-        5.28
+        5.28,
+        3.23
       ],
       "tests/test_cli_delete.py": [
         0.07
@@ -612,7 +619,8 @@
         6.05,
         3.52,
         6.46,
-        3.83
+        3.83,
+        3.38
       ],
       "tests/test_speed_gate.py": [
         0.88,
@@ -639,7 +647,8 @@
         8.24,
         9.61,
         14.26,
-        10.56
+        10.56,
+        6.44
       ],
       "tests/test_speed_rebaseline_push.py": [
         6.53,
@@ -793,7 +802,8 @@
       "tests/test_release_chain.py": [
         2.92,
         4.41,
-        2.23
+        2.23,
+        4.59
       ],
       "tests/test_render.py": [
         0.04
@@ -816,7 +826,8 @@
       "tests/test_speed_base.py": [
         4.13,
         6.27,
-        3.35
+        3.35,
+        5.24
       ],
       "tests/test_speed_gate.py": [
         0.69
@@ -839,7 +850,8 @@
         7.36,
         10.4,
         8.09,
-        10.39
+        10.39,
+        10.38
       ],
       "tests/test_speed_rebaseline_push.py": [
         6.2,
