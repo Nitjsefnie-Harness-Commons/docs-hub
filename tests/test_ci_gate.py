@@ -74,8 +74,7 @@ def test_ci_gate_calls_all_ten_gates_with_minimal_permissions() -> None:
         assert "with" not in job and "secrets" not in job
         if name == "codeql":
             assert job["permissions"] == {
-                "security-events": "write", "actions": "read", "contents": "read",
-            }
+                "security-events": "write", "actions": "read", "contents": "read"}
         elif name == "audit":  # on the default branch it files an issue per vulnerability
             assert job["permissions"] == {"contents": "read", "issues": "write"}
         else:
@@ -123,8 +122,7 @@ def _assert_read_only_permissions(name: str, workflow: dict[str, Any]) -> None:
             # Only analysis uploads security events; the caller grants this
             # write scope solely to CodeQL, keeping other callees read-only.
             assert permissions == {
-                "security-events": "write", "actions": "read", "contents": "read",
-            }
+                "security-events": "write", "actions": "read", "contents": "read"}
         elif isinstance(permissions, dict):
             assert "write" not in permissions.values()
         else:
