@@ -76,6 +76,8 @@ def test_ci_gate_calls_all_ten_gates_with_minimal_permissions() -> None:
             assert job["permissions"] == {
                 "security-events": "write", "actions": "read", "contents": "read",
             }
+        elif name == "audit":  # on the default branch it files an issue per vulnerability
+            assert job["permissions"] == {"contents": "read", "issues": "write"}
         else:
             assert "permissions" not in job
 
