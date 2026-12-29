@@ -165,15 +165,25 @@ lacks a commit of `master` that touches a file a required check reads.
 
 Where these workflows differ from the sibling repositories', on purpose:
 
-- `secrets` and `codeql` have no `push` or `pull_request` trigger, since
-  `ci gate` calls them, and their concurrency groups carry the event name so
-  that a scheduled run never shares a group with a gate leg.
+- `actionlint`, `secrets` and `codeql` have no `push` or `pull_request`
+  trigger, since `ci gate` calls them, and their concurrency groups carry the
+  event name; for the two with a cron, that keeps a scheduled run out of a
+  gate leg's group.
 - `audit` names the six manifests and audits each by its own hashes
   (`require-hashes`), and adds npm for `package-lock.json`.
 - `lint` keeps one job per tool, so a failure says which one found it, and
   `types` names its job `pyright`, its tool, the same way.
 - The test-ratchet cell is `ubuntu-latest-py3.15-pg17`: the matrix also
   varies the Postgres major, and `.github/test-times.json` is keyed by it.
+- `types` runs pyright directly, not through `type-ratchet`: any error fails
+  the job, so there is no error count to lower.
+- `tag` waits for the other checks and writes the tag in separate jobs, so the
+  job that imports the tree's code holds a read-only token.
+- `speed` pins its runner image (`ubuntu-24.04`) because it counts
+  instructions, so the host under its container changes release only by a
+  commit.
+- `base-freshness` is a job of `ci-gate.yml`, so that `aggregate` folds it
+  into its verdict.
 
 The coverage floor is a ratchet, not a fixed number.
 `.github/ci-thresholds.json` records a measurement and a floor;
