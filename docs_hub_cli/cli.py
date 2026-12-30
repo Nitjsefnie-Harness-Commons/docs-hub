@@ -47,6 +47,8 @@ class _TextExtractor(HTMLParser):
                 self._parts.append("#" * int(tag[1]) + " ")
         elif self._skip_depth == 0 and tag in {"strong", "b"}:
             self._bold_depth += 1
+        elif self._skip_depth == 0 and tag in {"td", "th"}:
+            self._parts.append(" | ")
 
     def handle_endtag(self, tag: str) -> None:
         if tag in _SKIP_TAGS and self._skip_depth:
@@ -398,9 +400,9 @@ def main() -> int:
     p.add_argument("--version", type=int, default=0)
     p.add_argument("-o", "--output", default="")
     p.add_argument("--text-only", action="store_true",
-                   help="strip HTML to text with #–###### heading prefixes "
-                        "and **bold** markers (a Markdown document is "
-                        "already text and passes through)")
+                   help="strip HTML to text with #–###### heading prefixes, "
+                        "**bold** markers and a | before each table cell (a "
+                        "Markdown document is already text and passes through)")
     p.set_defaults(func=cmd_get)
 
     p = sub.add_parser("list")
