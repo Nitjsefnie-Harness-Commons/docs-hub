@@ -4,15 +4,15 @@
   "tolerance_pct": 0.5,
   "toolchain": {
     "image": "python:3.15.3-slim-trixie@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a",
-    "lock_sha256": "ff47c719546badc92f849b357ae9441389201c985fdbefb97cb87a04fdc679d3",
+    "lock_sha256": "79638351c329ced418232a7408ede39dec4de26ec978f557033d75e73f43b7ef",
     "python": "3.15.3 (main, Dec 19 2026, 03:00:16) [GCC 14.2.0]",
     "valgrind": "valgrind-3.24.0"
   },
   "workloads": {
-    "cli.text": 14491494609,
-    "cli.transfer": 16068753424,
-    "service.list": 6926029208,
-    "service.publish": 6839363588,
-    "service.versions": 6898848778
+    "cli.text": 14490978717,
+    "cli.transfer": 16068765307,
+    "service.list": 6926127753,
+    "service.publish": 6838851950,
+    "service.versions": 6899600126
   }
 }
