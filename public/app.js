@@ -57,8 +57,12 @@ async function loadDocs(force = false) {
   return _docs;
 }
 
+const hasVersion = (slug, n) => (_versions.get(slug) || []).some((v) => v.version === n);
+
 async function loadVersions(slug, force = false) {
-  if (!_versions.has(slug) || force) {
+  // The index may name a version published since this list was cached.
+  const doc = (_docs || []).find((d) => d.slug === slug);
+  if (!_versions.has(slug) || force || (doc && !hasVersion(slug, doc.latest_version))) {
     try {
       const j = await fetchJSON('/api/versions/' + apiSlug(slug));
       _versions.set(slug, j.versions || []);
@@ -379,22 +383,15 @@ function renderDocViewer(slug, requestedVersion) {
 }
 
 function wireDocViewer(slug) {
-  $('#copy-link')?.addEventListener('click', (e) => {
+  const copyOnClick = (sel, urlOf) => $(sel)?.addEventListener('click', (e) => {
     const btn = e.currentTarget;
-    const url = location.href;
-    if (navigator.clipboard) navigator.clipboard.writeText(url).catch(() => {});
+    if (navigator.clipboard) navigator.clipboard.writeText(urlOf()).catch(() => {});
     const old = btn.innerHTML;
     btn.innerHTML = '✓ copied';
     setTimeout(() => (btn.innerHTML = old), 1200);
   });
-  $('#copy-public')?.addEventListener('click', (e) => {
-    const btn = e.currentTarget;
-    const url = location.origin + '/d/' + apiSlug(slug);
-    if (navigator.clipboard) navigator.clipboard.writeText(url).catch(() => {});
-    const old = btn.innerHTML;
-    btn.innerHTML = '✓ copied';
-    setTimeout(() => (btn.innerHTML = old), 1200);
-  });
+  copyOnClick('#copy-link', () => location.href);
+  copyOnClick('#copy-public', () => location.origin + '/d/' + apiSlug(slug));
   $('#toggle-public')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     const doc = (_docs || []).find((d) => d.slug === slug);
@@ -549,15 +546,14 @@ function sigVersions(slug) {
     .join('\n');
 }
 
-// The viewer keys off the ONE version on screen, not the whole list. A route
-// pinned to /v<n> resolves to n (never changes on publish → no reload); a bare
-// slug resolves to latest (bumps when a new version lands → iframe swaps).
+// Keys off the ONE version on screen: a route pinned to /v<n> stays at n, a bare
+// slug follows latest. Whether that version is known is in it, so a poll that
+// loads it replaces the not-found screen.
 function sigViewer(route) {
   const doc = (_docs || []).find((d) => d.slug === route.slug);
-  // version is 1-based; ?? is safe here (0 never occurs as a pinned version).
-  // The public flag is part of the signature so a poll picks up toggles.
-  return String(route.version ?? (doc && doc.latest_version) ?? '?') +
-    '|' + (doc && doc.public ? 'pub' : 'priv');
+  const shown = route.version ?? (doc && doc.latest_version) ?? '?';
+  return shown + '|' + (doc && doc.public ? 'pub' : 'priv') +
+    '|' + hasVersion(route.slug, shown);
 }
 
 // sigViewer leaves the visit figures out: a re-render reloads the iframe, itself a visit, forever.

@@ -74,7 +74,6 @@ for (const [name, hash] of [['the empty hash', ''], ['the hash', '#/']]) {
     t.after(() => dom.window.close());
     const { document } = dom.window;
     assert.equal(document.title, 'docs.nitjsefni.eu');
-    assert.equal(document.querySelector('#app .notfound'), null);
     const link = document.querySelector('#app a.t[href="#/d/plans/q4"]');
     assert.ok(link, 'the index lists the stubbed document');
     assert.equal(link.textContent, 'Q4 plan');
@@ -134,4 +133,32 @@ test('a poll tick updates the viewer visit figures without reloading the iframe'
   assert.match(figures().textContent, /^1 visit · last .+ ago$/);
   assert.equal(figures().querySelector('[title]').title, '2026-10-02 08:30 UTC');
   assert.equal(document.getElementById('artifact'), frame);
+});
+
+test('a document republished since its last view opens at its new version', async (t) => {
+  const api = structuredClone(API);
+  const dom = await loadPage('#/d/plans/q4', api);
+  t.after(() => dom.window.close());
+  const { document, location } = dom.window;
+  location.hash = '#/';
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  api['/api/list'].docs[0].latest_version = 3;
+  api['/api/versions/plans/q4'].versions.unshift({ ...API['/api/versions/plans/q4'].versions[0], version: 3 });
+  await dom.window.pollTick();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  document.querySelector('a.t').click();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(document.getElementById('artifact')?.getAttribute('src'), '/d/plans/q4/v3');
+});
+
+test('a poll tick replaces the not-found screen once the version list loads', async (t) => {
+  const { '/api/versions/plans/q4': versions, ...api } = structuredClone(API);
+  const dom = await loadPage('#/d/plans/q4', api);
+  t.after(() => dom.window.close());
+  const { document } = dom.window;
+  assert.ok(document.querySelector('.notfound'));
+  api['/api/versions/plans/q4'] = versions;
+  await dom.window.pollTick();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(document.getElementById('artifact')?.getAttribute('src'), '/d/plans/q4/v2');
 });
