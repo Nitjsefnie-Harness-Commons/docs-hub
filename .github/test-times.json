@@ -462,12 +462,14 @@
     },
     "ubuntu-latest-py3.15-pg16": {
       "tests/test_accessibility.py": [
-        0.42
+        0.42,
+        1.45
       ],
       "tests/test_app.py": [
         0.78,
         2.59,
-        0.54
+        0.54,
+        3.53
       ],
       "tests/test_apt_workflow.py": [
         0.5,
@@ -499,7 +501,8 @@
         35.93,
         22.87,
         36.29,
-        22.59
+        22.59,
+        38.29
       ],
       "tests/test_budget_raise_matrix.py": [
         7.9,
@@ -545,7 +548,8 @@
         3.36,
         5.17,
         1.93,
-        1.38
+        1.38,
+        4.36
       ],
       "tests/test_cli.py": [
         2.54,
@@ -571,7 +575,8 @@
         2.25
       ],
       "tests/test_docs_repo.py": [
-        1.39
+        1.39,
+        2.6
       ],
       "tests/test_login_rate_limit.py": [
         0.35
@@ -626,7 +631,8 @@
       ],
       "tests/test_settings.py": [
         0.47,
-        1.59
+        1.59,
+        2.38
       ],
       "tests/test_speed_base.py": [
         4.81,
@@ -694,7 +700,8 @@
         1.85
       ],
       "tests/test_storage.py": [
-        0.16
+        0.16,
+        1.29
       ],
       "tests/test_storage_security.py": [
         0.26,
@@ -708,7 +715,8 @@
         31.18
       ],
       "tests/test_ttl.py": [
-        0.42
+        0.42,
+        1.47
       ],
       "tests/test_visits.py": [
         0.42
@@ -774,7 +782,8 @@
       "tests/test_budget_raise_transitions.py": [
         9.11,
         12.82,
-        7.93
+        7.93,
+        13.09
       ],
       "tests/test_ci_gate.py": [
         1.52,
