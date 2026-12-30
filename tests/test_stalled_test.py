@@ -22,8 +22,8 @@ def test_a_stalled_test_exits_and_names_itself(tmp_path: Path) -> None:
     stalled.write_text(_STALLED, encoding="utf-8")
     result = subprocess.run(
         [sys.executable, "-m", "pytest", "-c", str(_REPO / "pyproject.toml"),
-         "--rootdir", str(tmp_path), "-o", "faulthandler_timeout=1", str(stalled)],
-        cwd=tmp_path, check=False, capture_output=True, text=True, timeout=30,
+         f"--rootdir={tmp_path}", f"--confcutdir={tmp_path}", "-o", "faulthandler_timeout=1",
+         str(stalled)], cwd=tmp_path, check=False, capture_output=True, text=True, timeout=30,
     )
     output = result.stdout + result.stderr
     assert result.returncode != 0, output
