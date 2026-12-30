@@ -6,11 +6,13 @@
 #   as a parameter; pylint reads every such parameter as shadowing.
 # too-few-public-methods: _Stdout is a two-attribute stand-in for a stream.
 # pylint: disable=protected-access,redefined-outer-name,too-few-public-methods
+import http.client
 import io
 import json
 import sys
 import urllib.error
 import urllib.request
+from unittest import mock
 
 import pytest
 
@@ -261,11 +263,12 @@ def test_request_sends_the_key_header_and_returns_the_body(monkeypatch):
         seen["key"] = req.get_header("X-docs-key")
         seen["extra"] = req.get_header("Content-type")
         seen["timeout"] = timeout
-        return _Resp(200, b"ok")
+        return _Resp(200, b"# md", {"Content-Type": "text/markdown; charset=utf-8"})
 
     monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
     assert cli._request("POST", "/api/publish", data=b"body",
-                        headers={"Content-Type": "text/plain"}) == (200, b"ok", "")
+                        headers={"Content-Type": "text/plain"}) == (
+        200, b"# md", "text/markdown; charset=utf-8")
     assert seen == {"url": _DEAD_URL + "/api/publish", "method": "POST",
                     "key": "test-api-key", "extra": "text/plain", "timeout": 30}
 
@@ -280,28 +283,23 @@ def test_request_returns_the_body_of_an_http_error(monkeypatch):
     assert cli._request("GET", "/api/list") == (503, b"<html>502</html>", "text/html")
 
 
-def test_request_returns_the_content_type_of_the_response(monkeypatch):
-    # The server states Markdown in the content-type header, not the body.
-    def fake_urlopen(req, timeout=None):
-        assert (req.full_url, timeout) == (_DEAD_URL + "/api/doc/a", 30)
-        return _Resp(200, b"# md", {"Content-Type": "text/markdown; charset=utf-8"})
-
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
-    assert cli._request("GET", "/api/doc/a") == (
-        200, b"# md", "text/markdown; charset=utf-8")
+_CUT_ERROR_PAGE = urllib.error.HTTPError(_DEAD_URL, 502, "bad", {}, None)
+_CUT_ERROR_PAGE.read = mock.Mock(side_effect=http.client.IncompleteRead(b"<h"))
 
 
-def test_request_exits_1_when_the_connection_fails(monkeypatch, capsys):
-    def fake_urlopen(req, timeout=None):
-        raise urllib.error.URLError("Connection refused")
-
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+@pytest.mark.parametrize("method, error, reported", [
+    ("POST", urllib.error.URLError("Connection refused"), "Connection refused"),
+    ("GET", TimeoutError("timed out"), "TimeoutError('timed out')"),
+    ("POST", http.client.RemoteDisconnected("no\x1b"), "RemoteDisconnected('no\\x1b')"
+     "; the outcome is unknown, check before retrying"),
+    ("GET", _CUT_ERROR_PAGE, "IncompleteRead(2 bytes read)"),
+])
+def test_request_exits_1_when_the_connection_fails(monkeypatch, capsys, method, error, reported):
+    monkeypatch.setattr(urllib.request, "urlopen", mock.Mock(side_effect=error))
     with pytest.raises(SystemExit) as exc:
-        cli._request("GET", "/api/list")
+        cli._request(method, "/api/list")
     assert exc.value.code == 1
-    err = capsys.readouterr().err
-    assert "connection to " + _DEAD_URL + " failed" in err
-    assert "Connection refused" in err
+    assert capsys.readouterr().err == f"ERROR: connection to {_DEAD_URL} failed: {reported}\n"
 
 
 def _doc(tmp_path, body=b"<h1>x</h1>"):
@@ -388,22 +386,15 @@ def test_publish_sends_ttl_when_given(tmp_path, monkeypatch):
     assert b'name="ttl"\r\n\r\n1h\r\n' in tr.calls[0][2]
 
 
-def test_publish_omits_ttl_when_not_given(tmp_path, monkeypatch):
+# `--ttl "  "` is a fumbled shell quote, not a lifetime.
+@pytest.mark.parametrize("ttl", [(), ("--ttl", "   ")])
+def test_publish_omits_a_ttl_not_given_or_blank(tmp_path, monkeypatch, ttl):
     # Absent, not blank: the server reads a blank ttl as none today, but absence keeps "permanent"
     # in the wire format.
     tr = _Transport((200, _json({"ok": True, "slug": "a", "version": 1,
                                  "url": "/d/a"})))
     assert _main(monkeypatch, tr, "publish", _doc(tmp_path), "--slug", "a",
-                 "--title", "T", "--from", "analyst") == 0
-    assert b'name="ttl"' not in tr.calls[0][2]
-
-
-def test_publish_omits_a_whitespace_only_ttl(tmp_path, monkeypatch):
-    # `--ttl "  "` is a fumbled shell quote, not a lifetime.
-    tr = _Transport((200, _json({"ok": True, "slug": "a", "version": 1,
-                                 "url": "/d/a"})))
-    assert _main(monkeypatch, tr, "publish", _doc(tmp_path), "--slug", "a",
-                 "--title", "T", "--from", "analyst", "--ttl", "   ") == 0
+                 "--title", "T", "--from", "analyst", *ttl) == 0
     assert b'name="ttl"' not in tr.calls[0][2]
 
 
