@@ -128,6 +128,7 @@ def _limits(bounded: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(bounded, "POLL_INTERVAL", 0.03, raising=False)
     monkeypatch.setattr(bounded, "KILL_GRACE", 0.12, raising=False)
     monkeypatch.setattr(bounded, "BACKOFF_INITIAL", 2.0, raising=False)
+    monkeypatch.setattr(bounded, "ATTEMPT_SHARE", 1)
     # A measured child carries coverage's memory and start-up cost into the caps.
     monkeypatch.delenv("COVERAGE_PROCESS_CONFIG", raising=False)
 
@@ -187,23 +188,20 @@ def test_allocation_stops_for_memory(
     _assert_gone(pid)
 
 
-def test_sleeping_attempt_is_stopped_at_the_deadline(
-        tmp_path: Path, capsys: pytest.CaptureFixture[str],
-        monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_command_that_always_hangs_fails_within_the_budget(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     bounded = _bounded()
     _limits(bounded, monkeypatch)
-    evidence = tmp_path / "evidence"
+    monkeypatch.setattr(bounded, "ATTEMPT_SHARE", 0.5)
+    monkeypatch.setattr(bounded, "BACKOFF_INITIAL", 0.05)
     program = "import os, time; print(os.getpid(), flush=True); time.sleep(10)"
-    command = [sys.executable, "-c", program]
     start = time.monotonic()
-    assert bounded.main(["--budget", "0.4", "--evidence", str(evidence), "--", *command]) == 124
-    assert time.monotonic() - start < 2
-    output = capsys.readouterr()
-    pid = int((evidence / "attempt-1.log").read_text(encoding="utf-8"))
-    state = (evidence / "attempt-1-state.txt").read_text(encoding="utf-8")
-    assert "reason: deadline" in state and "threshold:" in state and "measured:" in state
-    assert "deadline" in output.err
-    _assert_gone(pid)
+    assert bounded.main(["--budget", "2", "--evidence", str(tmp_path), "--",
+                         sys.executable, "-c", program]) == 124
+    assert time.monotonic() - start < 4
+    for attempt in ("attempt-1", "attempt-2"):
+        assert "reason: deadline" in (tmp_path / f"{attempt}-state.txt").read_text(encoding="utf-8")
+        _assert_gone(int((tmp_path / f"{attempt}.log").read_text(encoding="utf-8")))
 
 
 def test_ignoring_sigterm_requires_sigkill(
@@ -249,26 +247,28 @@ def test_memory_is_summed_across_the_process_group(
         _assert_gone(pid)
 
 
+@pytest.mark.parametrize("budget, reason, stall", [
+    ("10", "log-size", "while True:\n os.write(1, b'retry\\n' * 128); time.sleep(0.002)"),
+    ("4", "deadline", "os.fork(); print(os.getpid(), flush=True); time.sleep(60)")])
 def test_a_stopped_attempt_is_retried_within_the_budget(
         tmp_path: Path, capsys: pytest.CaptureFixture[str],
-        monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch: pytest.MonkeyPatch, budget: str, reason: str, stall: str) -> None:
     bounded = _bounded()
     _limits(bounded, monkeypatch)
+    monkeypatch.setattr(bounded, "ATTEMPT_SHARE", 0.5)
     monkeypatch.setattr(bounded, "LOG_CAP", 4096)
     monkeypatch.setattr(bounded, "BACKOFF_INITIAL", 0.05)
-    evidence = tmp_path / "evidence"
-    marker = tmp_path / "started"
-    program = ("import os, pathlib, sys, time\n"
-               "p = pathlib.Path(sys.argv[1])\n"
-               "if p.exists():\n print('recovered'); sys.exit(0)\n"
-               "p.touch()\n"
-               "while True:\n os.write(1, b'retry\\n' * 128); time.sleep(0.002)\n")
-    assert bounded.main(["--budget", "10", "--evidence", str(evidence), "--",
-                         sys.executable, "-c", program, str(marker)]) == 0
+    program = ("import os, pathlib, sys, time\np = pathlib.Path(sys.argv[1])\n"
+               f"if p.exists():\n print('recovered'); sys.exit(0)\np.touch()\n{stall}\n")
+    assert bounded.main(["--budget", budget, "--evidence", str(tmp_path), "--",
+                         sys.executable, "-c", program, str(tmp_path / "started")]) == 0
     output = capsys.readouterr()
-    assert output.out == "recovered\n" and "log-size" in output.err
-    assert (evidence / "attempt-1-state.txt").is_file()
-    assert (evidence / "attempt-2.log").read_text(encoding="utf-8") == "recovered\n"
+    assert output.out == "recovered\n" and f"attempt 1: {reason}" in output.err
+    assert f"reason: {reason}" in (tmp_path / "attempt-1-state.txt").read_text(encoding="utf-8")
+    pids = re.findall(r"^\d+$", (tmp_path / "attempt-1.log").read_text(encoding="utf-8"), re.M)
+    assert len(pids) == (2 if reason == "deadline" else 0)
+    for pid in pids:
+        _assert_gone(int(pid))
 
 
 def test_stat_name_with_spaces_and_parentheses_does_not_change_group_identity(
@@ -323,7 +323,7 @@ def test_orphaned_group_member_is_reaped_before_returning(tmp_path: Path) -> Non
                "print(os.getpid(),child.pid,flush=True)\n"
                "time.sleep(5)\n")
     runner = ("import sys; from scripts.ci import bounded_apt as b; "
-              "b.POLL_INTERVAL=.03; b.KILL_GRACE=.12; b.BACKOFF_INITIAL=2; "
+              "b.POLL_INTERVAL=.03; b.KILL_GRACE=.12; b.ATTEMPT_SHARE=1; b.BACKOFF_INITIAL=2; "
               "raise SystemExit(b.main(sys.argv[1:]))")
     harness = ("import ctypes,os,pathlib,signal,subprocess,sys\n"
                "libc=ctypes.CDLL(None,use_errno=True)\n"

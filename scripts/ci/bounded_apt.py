@@ -24,6 +24,8 @@ RSS_CAP = 1024 ** 3
 LINE_CAP = 500
 POLL_INTERVAL = 0.5
 KILL_GRACE = 5.0
+# Half the budget, so a hung attempt always leaves time for another.
+ATTEMPT_SHARE = 0.5
 BACKOFF_INITIAL = 1.0
 BACKOFF_MAX = 30.0
 PR_SET_CHILD_SUBREAPER = 36
@@ -248,8 +250,10 @@ def _run(command: list[str], evidence: Path, started: float, deadline: float) ->
         attempt += 1
         log = evidence / f"attempt-{attempt}.log"
         with log.open("wb") as output:
-            if time.monotonic() >= deadline:
+            begun = time.monotonic()
+            if begun >= deadline:
                 break
+            limit = min(deadline, begun + (deadline - started) * ATTEMPT_SHARE)
             # A Popen context manager waits without a bound on exit.
             # pylint: disable-next=consider-using-with
             child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=output,
@@ -257,7 +261,7 @@ def _run(command: list[str], evidence: Path, started: float, deadline: float) ->
             try:
                 status, result = _watch(child, log,
                                         evidence / f"attempt-{attempt}-state.txt",
-                                        started, deadline)
+                                        begun, limit)
             except BaseException:
                 _stop(child)
                 raise
