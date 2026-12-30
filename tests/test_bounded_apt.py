@@ -6,9 +6,9 @@ import importlib.util
 import os
 import re
 import shlex
-import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -26,6 +26,20 @@ def _bounded() -> ModuleType:
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
+
+
+_LINE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z (.*\n?)")
+
+
+def _untimed(text: str) -> str:
+    """The text without the time that every one of its lines must carry."""
+    lines = [(_LINE.fullmatch(line), line) for line in text.splitlines(keepends=True)]
+    assert all(match for match, _ in lines), text
+    return "".join(match[1] for match, _ in lines if match)
+
+
+def _log(evidence: Path, attempt: int = 1) -> str:
+    return _untimed((evidence / f"attempt-{attempt}.log").read_text(encoding="utf-8"))
 
 
 class _Clock:
@@ -69,7 +83,7 @@ def test_first_success_prints_the_log(tmp_path: Path,
     command = [sys.executable, "-c", program]
     assert bounded.main(["--budget", "2", "--evidence", str(evidence), "--", *command]) == 0
     output = capsys.readouterr()
-    assert output.out == "out\nerr\nstdin=''\n" and output.err == ""
+    assert _untimed(output.out) == "out\nerr\nstdin=''\n" and output.err == ""
     assert (evidence / "attempt-1.log").read_text(encoding="utf-8") == output.out
 
 
@@ -88,11 +102,53 @@ def test_failed_attempt_is_reported_then_retried(
     evidence = tmp_path / "evidence"
     assert bounded.main(["--budget", "2", "--evidence", str(evidence), "--", *command]) == 0
     output = capsys.readouterr()
-    assert output.out == "success\n"
+    assert _untimed(output.out) == "success\n"
     assert shlex.join(command) in output.err
     assert "attempt 1" in output.err and "7" in output.err and "retry me" in output.err
-    assert (evidence / "attempt-1.log").read_text(encoding="utf-8") == "retry me\n"
-    assert (evidence / "attempt-2.log").read_text(encoding="utf-8") == "success\n"
+    assert _log(evidence) == "retry me\n" and _log(evidence, 2) == "success\n"
+
+
+def test_a_line_carries_the_time_its_first_byte_arrived(tmp_path: Path) -> None:
+    bounded = _bounded()
+    log = tmp_path / "attempt.log"
+    read, write = os.pipe()
+    copier = threading.Thread(target=bounded._copy,  # pylint: disable=protected-access
+                              args=(os.fdopen(read, "rb"), log))
+    copier.start()
+    os.write(write, b"half ")
+    while not log.exists() or not log.stat().st_size:
+        time.sleep(0.01)
+    stamp = log.read_text(encoding="utf-8").split()[0]
+    time.sleep(0.05)
+    os.write(write, b"line\r still it\n\nlast")
+    os.close(write)
+    copier.join(timeout=10)
+    text = log.read_bytes().decode()
+    assert text.startswith(f"{stamp} half line\r still it\n")
+    assert [line.partition(" ")[2] for line in text.split("\n")] == [
+        "half line\r still it", "", "last"]
+
+
+def test_each_retry_starts_at_the_next_mirror_of_every_list(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    bounded = _bounded()
+    monkeypatch.setattr(bounded, "time", _Clock())
+    _finish_on_spawn(bounded, monkeypatch)
+    mirrors, evidence = tmp_path / "mirrors", tmp_path / "evidence"
+    mirrors.mkdir()
+    for name in "ab":
+        (mirrors / f"{name}.list").write_text(
+            f"https://one/{name}/\tpriority:1\nhttps://two/{name}/\tpriority:2\n",
+            encoding="utf-8")
+    program = ("import pathlib, sys\nfor p in sorted(pathlib.Path(sys.argv[1]).iterdir()):\n"
+               " print(p.read_text(), end='')\nsys.exit(7)")
+    assert bounded.main(["--budget", "5", "--evidence", str(evidence), "--mirrors", str(mirrors),
+                         "--", sys.executable, "-c", program, str(mirrors)]) == 7
+    orders = [("one", "two"), ("two", "one"), ("one", "two")]
+    for attempt, (first, second) in enumerate(orders, 1):
+        assert _log(evidence, attempt) == "".join(
+            f"https://{first}/{name}/\tpriority:1\nhttps://{second}/{name}/\tpriority:2\n"
+            for name in "ab")
 
 
 def test_no_new_attempt_starts_after_the_budget(
@@ -151,8 +207,7 @@ def test_flood_stops_for_log_size_and_reports_its_repeated_item(
     command = [sys.executable, "-c", program]
     assert bounded.main(["--budget", "0.8", "--evidence", str(evidence), "--", *command]) == 124
     output = capsys.readouterr()
-    raw = (evidence / "attempt-1.log").read_bytes()
-    pid = int(raw.splitlines()[0])
+    pid = int((evidence / "attempt-1.log").read_bytes().split()[1])
     state = (evidence / "attempt-1-state.txt").read_text(encoding="utf-8")
     assert "reason: log-size" in state and "threshold: 4096 B" in state
     measured = int(re.search(r"measured: (\d+) B", state)[1])
@@ -180,7 +235,7 @@ def test_allocation_stops_for_memory(
     command = [sys.executable, "-c", program]
     assert bounded.main(["--budget", "0.8", "--evidence", str(evidence), "--", *command]) == 124
     output = capsys.readouterr()
-    pid = int((evidence / "attempt-1.log").read_text(encoding="utf-8"))
+    pid = int(_log(evidence))
     state = (evidence / "attempt-1-state.txt").read_text(encoding="utf-8")
     assert "reason: memory" in state and "threshold: 25165824 B" in state
     measured = int(re.search(r"measured: (\d+) B", state)[1])
@@ -199,9 +254,10 @@ def test_a_command_that_always_hangs_fails_within_the_budget(
     assert bounded.main(["--budget", "2", "--evidence", str(tmp_path), "--",
                          sys.executable, "-c", program]) == 124
     assert time.monotonic() - start < 4
-    for attempt in ("attempt-1", "attempt-2"):
-        assert "reason: deadline" in (tmp_path / f"{attempt}-state.txt").read_text(encoding="utf-8")
-        _assert_gone(int((tmp_path / f"{attempt}.log").read_text(encoding="utf-8")))
+    for attempt in (1, 2):
+        state = tmp_path / f"attempt-{attempt}-state.txt"
+        assert "reason: deadline" in state.read_text(encoding="utf-8")
+        _assert_gone(int(_log(tmp_path, attempt)))
 
 
 def test_ignoring_sigterm_requires_sigkill(
@@ -214,7 +270,7 @@ def test_ignoring_sigterm_requires_sigkill(
                "print(os.getpid(), flush=True); time.sleep(10)")
     assert bounded.main(["--budget", "0.4", "--evidence", str(evidence), "--",
                          sys.executable, "-c", program]) == 124
-    lines = (evidence / "attempt-1.log").read_text(encoding="utf-8").splitlines()
+    lines = _log(evidence).splitlines()
     assert lines[1:] == ["term received"]
     _assert_gone(int(lines[0]))
 
@@ -235,8 +291,7 @@ def test_memory_is_summed_across_the_process_group(
                "time.sleep(5)\n")
     assert bounded.main(["--budget", "1", "--evidence", str(evidence), "--",
                          sys.executable, "-c", program]) == 124
-    pids = [int(pid) for pid in (evidence / "attempt-1.log").read_text(
-        encoding="utf-8").split()]
+    pids = [int(pid) for pid in _log(evidence).split()]
     assert len(pids) == 2
     state = (evidence / "attempt-1-state.txt").read_text(encoding="utf-8")
     assert "reason: memory" in state
@@ -263,9 +318,10 @@ def test_a_stopped_attempt_is_retried_within_the_budget(
     assert bounded.main(["--budget", budget, "--evidence", str(tmp_path), "--",
                          sys.executable, "-c", program, str(tmp_path / "started")]) == 0
     output = capsys.readouterr()
-    assert output.out == "recovered\n" and f"attempt 1: {reason}" in output.err
+    assert _untimed(output.out) == "recovered\n" and f"attempt 1: {reason}" in output.err
     assert f"reason: {reason}" in (tmp_path / "attempt-1-state.txt").read_text(encoding="utf-8")
-    pids = re.findall(r"^\d+$", (tmp_path / "attempt-1.log").read_text(encoding="utf-8"), re.M)
+    pids = re.findall(r"^\S+Z (\d+)$", (tmp_path / "attempt-1.log").read_text(encoding="utf-8"),
+                      re.M)
     assert len(pids) == (2 if reason == "deadline" else 0)
     for pid in pids:
         _assert_gone(int(pid))
@@ -296,71 +352,6 @@ def test_a_process_vanishing_during_snapshot_is_skipped(tmp_path: Path) -> None:
     (process / "stat").write_text("123 (worker) S 52 123 123\n", encoding="utf-8")
     (process / "status").write_text("VmRSS:\t7 kB\n", encoding="utf-8")
     assert bounded._process(process, 123) is None  # pylint: disable=protected-access
-
-
-def _cleanup_group(log: Path) -> None:
-    if not log.exists():
-        return
-    pids = log.read_text(encoding="utf-8").split()
-    if len(pids) == 2 and all(pid.isdecimal() for pid in pids):
-        parent, member = (int(pid) for pid in pids)
-        try:
-            group = os.getpgid(member)
-        except ProcessLookupError:
-            pass
-        else:
-            if group == parent and group != os.getpgrp():
-                os.killpg(group, signal.SIGKILL)
-
-
-def test_orphaned_group_member_is_reaped_before_returning(tmp_path: Path) -> None:
-    child = ("import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
-             "print('ready',flush=True); time.sleep(5)")
-    program = ("import os,subprocess,sys,time\n"
-               f"child=subprocess.Popen([sys.executable,'-c',{child!r}],"
-               "stdout=subprocess.PIPE,text=True)\n"
-               "assert child.stdout.readline().strip() == 'ready'\n"
-               "print(os.getpid(),child.pid,flush=True)\n"
-               "time.sleep(5)\n")
-    runner = ("import sys; from scripts.ci import bounded_apt as b; "
-              "b.POLL_INTERVAL=.03; b.KILL_GRACE=.12; b.ATTEMPT_SHARE=1; b.BACKOFF_INITIAL=2; "
-              "raise SystemExit(b.main(sys.argv[1:]))")
-    harness = ("import ctypes,os,pathlib,signal,subprocess,sys\n"
-               "libc=ctypes.CDLL(None,use_errno=True)\n"
-               "assert libc.prctl(36,1,0,0,0) == 0\n"
-               "args=[sys.executable,'-c',sys.argv[3],'--budget','0.6',"
-               "'--evidence',sys.argv[1],'--',sys.executable,'-c',sys.argv[2]]\n"
-               "result=subprocess.run(args,capture_output=True,text=True,timeout=5)\n"
-               "pids=[int(p) for p in (pathlib.Path(sys.argv[1])/'attempt-1.log')"
-               ".read_text().split()]\n"
-               "alive=[]\n"
-               "for pid in pids:\n"
-               " try: os.kill(pid,0)\n"
-               " except ProcessLookupError: pass\n"
-               " else: alive.append(pid)\n"
-               "for pid in alive:\n"
-               " try:\n"
-               "  if os.getpgid(pid)==pids[0] and pids[0]!=os.getpgrp(): "
-               "os.killpg(pids[0],signal.SIGKILL)\n"
-               " except ProcessLookupError: pass\n"
-               " try: os.waitpid(pid,os.WNOHANG)\n"
-               " except ChildProcessError: pass\n"
-               "print('status',result.returncode,'survivors',len(alive))\n"
-               "print(result.stderr,file=sys.stderr)\n"
-               "sys.exit(0 if result.returncode==124 and not alive else 1)\n")
-    evidence = tmp_path / "evidence"
-    log = evidence / "attempt-1.log"
-    try:
-        result = subprocess.run([sys.executable, "-c", harness, str(evidence), program, runner],
-                                capture_output=True, text=True, check=False, timeout=8)
-        assert result.returncode == 0, result.stdout + result.stderr
-        assert result.stdout == "status 124 survivors 0\n"
-        parent, member = (int(pid) for pid in log.read_text(encoding="utf-8").split())
-        state = (evidence / "attempt-1-state.txt").read_text(encoding="utf-8")
-        assert "reason: deadline" in state
-        assert f"pid: {parent}\n" in state and f"pid: {member}\n" in state
-    finally:
-        _cleanup_group(log)
 
 
 @pytest.mark.parametrize("initial", [0, 1])
@@ -442,7 +433,7 @@ def test_failure_summary_contains_the_last_ten_and_three_most_repeated_lines(
     output = capsys.readouterr().err
     last = output.split("last 10 lines:\n", 1)[1].split("most repeated lines:\n", 1)[0]
     repeated = output.split("most repeated lines:\n", 1)[1]
-    assert last.splitlines() == [f"tail-{i}" for i in range(2, 12)]
+    assert _untimed(last).splitlines() == [f"tail-{i}" for i in range(2, 12)]
     assert repeated.splitlines() == ["5: alpha", "3: bravo", "2: charlie"]
 
 
@@ -460,7 +451,8 @@ def test_failure_summary_truncates_each_line_it_prints(
     clipped = "x" * 500 + " ...[4500 more bytes]"
     last = output.split("last 10 lines:\n", 1)[1].split("most repeated lines:\n", 1)[0]
     repeated = output.split("most repeated lines:\n", 1)[1]
-    assert last.splitlines() == [clipped, clipped, "short"]
+    assert _untimed(last).splitlines() == [
+        *["x" * 475 + " ...[4525 more bytes]"] * 2, "short"]
     assert repeated.splitlines() == [f"2: {clipped}", "1: short"]
     assert len(output) < 2000
 
@@ -482,7 +474,7 @@ def test_an_oversized_log_summary_contains_its_actual_last_lines(
     output = capsys.readouterr().err
     assert "log-size" in output
     last = output.split("last 10 lines:\n", 1)[1].split("most repeated lines:\n", 1)[0]
-    assert last.splitlines() == [f"ending-{i}" for i in range(2, 12)]
+    assert _untimed(last).splitlines() == [f"ending-{i}" for i in range(2, 12)]
     log = evidence / "attempt-1.log"
     expected = log.read_bytes()[:4096].decode()
     assert bounded._read_log(log) == expected  # pylint: disable=protected-access

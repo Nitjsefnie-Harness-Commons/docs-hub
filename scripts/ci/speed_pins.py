@@ -2,9 +2,10 @@
 
 `snapshot` reads the image's snapshot timestamp, `first-seen --snapshot` asks
 snapshot.debian.org which archive and timestamp carry libc6-dbg at the image's libc6,
-`sources --snapshot [--first-seen]` prints the deb822 file naming both, and `packages`
-prints the install arguments once apt has read them. Standard library only: it runs
-before anything is installed.
+`sources --snapshot --mirrors [--first-seen]` prints the deb822 file naming both and
+writes the mirror list each of its sources reads, and `packages` prints the install
+arguments once apt has read them. Standard library only: it runs before anything is
+installed.
 """
 from __future__ import annotations
 
@@ -34,11 +35,13 @@ _POLICY_CANDIDATE = re.compile(r"  Candidate: (.*)")
 _TIMEOUT = 30  # seconds per socket operation; the step's timeout-minutes bounds the whole
 _LIMIT = 1024 * 1024  # bytes; a full proposed-updates index is 260 KiB
 _INDEX_LIMIT = 16 * 1024 * 1024  # bytes; that index expands to 2 MiB
+# The second host is another CDN in front of the same archive.
+_HOSTS = ("snapshot.debian.org", "snapshot-cloudflare.debian.org")
 _SUITES = {"debian": "trixie trixie-updates", "debian-security": "trixie-security"}
 # An upload to debian is in proposed-updates before the other two suites carry it.
-_LATER_SUITES = {**_SUITES, "debian": "trixie trixie-updates trixie-proposed-updates"}
+_LATER_SUITES = {**_SUITES, "debian": "trixie-proposed-updates"}
 _STANZA = """Types: deb
-URIs: https://snapshot.debian.org/archive/{archive}/{snapshot}
+URIs: mirror+file:{mirrors}/{archive}-{snapshot}.list
 Suites: {suites}
 Components: main
 Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
@@ -79,9 +82,21 @@ def _archive_snapshot(archive: object, stamp: object) -> bool:
             and isinstance(stamp, str) and _TIMESTAMP.fullmatch(stamp) is not None)
 
 
-def sources(snapshot: str, seen: str | None = None) -> str:
+def _write_mirrors(path: Path, archive: str, snapshot: str) -> None:
+    # Without a priority apt picks a random order.
+    rows = [f"https://{host}/archive/{archive}/{snapshot}/\tpriority:{rank}\n"
+            for rank, host in enumerate(_HOSTS, 1)]
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(rows), encoding="utf-8", newline="\n")
+    except OSError as error:
+        raise PinsError(f"{path}: cannot write: {error}") from error
+
+
+def sources(snapshot: str, mirrors: Path, seen: str | None = None) -> str:
     """Both archives at the image's snapshot, then the archive `first_seen` printed at its
-    own snapshot when those two lack it, so apt can reach libc6-dbg at the image's libc6."""
+    own snapshot when those two lack it, so apt can reach libc6-dbg at the image's libc6.
+    Each source reads its hosts from a list written under `mirrors`."""
     stanzas = [(archive, snapshot, suites) for archive, suites in _SUITES.items()]
     if seen is not None:
         archive, _, stamp = seen.partition("/")
@@ -89,7 +104,10 @@ def sources(snapshot: str, seen: str | None = None) -> str:
             raise PinsError(f"--first-seen {seen!r} is not <archive>/<snapshot timestamp>")
         if stamp > snapshot or (archive, stamp) == ("debian", snapshot):
             stanzas.append((archive, stamp, _LATER_SUITES[archive]))
-    return "\n".join(_STANZA.format(archive=archive, snapshot=stamp, suites=suites)
+    for archive, stamp, _ in stanzas:
+        _write_mirrors(mirrors / f"{archive}-{stamp}.list", archive, stamp)
+    return "\n".join(_STANZA.format(archive=archive, snapshot=stamp, suites=suites,
+                                    mirrors=mirrors.as_posix())
                      for archive, stamp, suites in stanzas)
 
 
@@ -105,11 +123,17 @@ def _tool(argv: Sequence[str]) -> str:
 
 
 def _fetch(url: str) -> bytes:
-    try:
-        with urllib.request.urlopen(url, timeout=_TIMEOUT) as response:
-            body = response.read(_LIMIT + 1)
-    except (OSError, http.client.HTTPException) as error:
-        raise PinsError(f"{url}: {error!r}") from error
+    failures = []
+    for host in _HOSTS:
+        mirror = url.replace(_HOSTS[0], host, 1)
+        try:
+            with urllib.request.urlopen(mirror, timeout=_TIMEOUT) as response:
+                body = response.read(_LIMIT + 1)
+            break
+        except (OSError, http.client.HTTPException) as error:
+            failures.append(f"{mirror}: {error!r}")
+    else:
+        raise PinsError("; ".join(failures))
     if len(body) > _LIMIT:
         raise PinsError(f"{url}: the answer is larger than {_LIMIT} bytes")
     return body
@@ -214,6 +238,7 @@ def _parser() -> argparse.ArgumentParser:
     commands.add_parser("first-seen").add_argument("--snapshot", required=True)
     source = commands.add_parser("sources")
     source.add_argument("--snapshot", required=True)
+    source.add_argument("--mirrors", type=Path, required=True)
     source.add_argument("--first-seen")
     commands.add_parser("packages")
     return parser
@@ -230,7 +255,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "first-seen":
             print(first_seen(args.snapshot))
         elif args.command == "sources":
-            sys.stdout.write(sources(args.snapshot, args.first_seen))
+            sys.stdout.write(sources(args.snapshot, args.mirrors, args.first_seen))
         else:
             print(packages())
     except PinsError as error:

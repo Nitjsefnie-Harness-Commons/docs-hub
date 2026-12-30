@@ -6,18 +6,22 @@ import argparse
 import ctypes
 import math
 import os
+import re
 import shlex
 import signal
 import stat as stat_module
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import BinaryIO
 
 LOG_CAP = 8 * 1024 * 1024
 RSS_CAP = 1024 ** 3
@@ -28,6 +32,7 @@ KILL_GRACE = 5.0
 ATTEMPT_SHARE = 0.5
 BACKOFF_INITIAL = 1.0
 BACKOFF_MAX = 30.0
+_STAMP = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z ")
 PR_SET_CHILD_SUBREAPER = 36
 PR_GET_CHILD_SUBREAPER = 37
 
@@ -145,6 +150,29 @@ def _stop(child: subprocess.Popen) -> None:
         print(f"process {child.pid} could not be reaped", file=sys.stderr)
 
 
+def _copy(source: BinaryIO, log: Path) -> None:
+    """Append the output to the log, each line after the UTC time its first byte arrived."""
+    fresh = True
+    with source, log.open("ab", buffering=0) as output:
+        while chunk := os.read(source.fileno(), 65536):
+            now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3]
+            stamp = f"{now}Z ".encode()
+            stamped = chunk.replace(b"\n", b"\n" + stamp)
+            if chunk.endswith(b"\n"):
+                stamped = stamped[:-len(stamp)]
+            output.write(stamp + stamped if fresh else stamped)
+            fresh = chunk.endswith(b"\n")
+
+
+def _next_mirror(lists: Path) -> None:
+    """Move each apt mirror list's first mirror to its end; the priorities stay in place."""
+    for path in lists.glob("*.list"):
+        rows = [line.split("\t") for line in path.read_text(encoding="utf-8").splitlines()]
+        uris = [row[0] for row in rows]
+        path.write_text("".join("\t".join([uri, *row[1:]]) + "\n" for uri, row in
+                                zip(uris[1:] + uris[:1], rows)), encoding="utf-8")
+
+
 def _state(path: Path, reason: str, threshold: str, measured: str,
            elapsed: float, size: int, processes: list[Process]) -> None:
     lines = [f"reason: {reason}", f"threshold: {threshold}", f"measured: {measured}",
@@ -238,35 +266,42 @@ def _report(command: list[str], attempt: int, result: str, log: str) -> None:
     for line in lines[-10:]:
         print(_clip(line), file=sys.stderr)
     print("most repeated lines:", file=sys.stderr)
-    for line, count in Counter(lines).most_common(3):
+    for line, count in Counter(_STAMP.sub("", line) for line in lines).most_common(3):
         print(f"{count}: {_clip(line)}", file=sys.stderr)
 
 
-def _run(command: list[str], evidence: Path, started: float, deadline: float) -> int:
+def _run(command: list[str], evidence: Path, started: float, deadline: float,
+         mirrors: Path | None = None) -> int:
     attempt = 0
     status = 124
     backoff = BACKOFF_INITIAL
     while time.monotonic() < deadline:
         attempt += 1
+        if attempt > 1 and mirrors is not None:
+            _next_mirror(mirrors)
         log = evidence / f"attempt-{attempt}.log"
-        with log.open("wb") as output:
-            begun = time.monotonic()
-            if begun >= deadline:
-                break
-            limit = min(deadline, begun + (deadline - started) * ATTEMPT_SHARE)
-            # A Popen context manager waits without a bound on exit.
-            # pylint: disable-next=consider-using-with
-            child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=output,
-                                     stderr=subprocess.STDOUT, start_new_session=True)
-            try:
-                status, result = _watch(child, log,
-                                        evidence / f"attempt-{attempt}-state.txt",
-                                        begun, limit)
-            except BaseException:
-                _stop(child)
-                raise
-            finally:
-                _compact_log(log)
+        with log.open("wb"):
+            pass
+        begun = time.monotonic()
+        if begun >= deadline:
+            break
+        limit = min(deadline, begun + (deadline - started) * ATTEMPT_SHARE)
+        # A Popen context manager waits without a bound on exit.
+        # pylint: disable-next=consider-using-with
+        child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT, start_new_session=True)
+        copier = threading.Thread(target=_copy, args=(child.stdout, log), daemon=True)
+        copier.start()
+        try:
+            status, result = _watch(child, log, evidence / f"attempt-{attempt}-state.txt",
+                                    begun, limit)
+        except BaseException:
+            _stop(child)
+            raise
+        finally:
+            # A process that left the group can still hold the pipe open.
+            copier.join(KILL_GRACE)
+            _compact_log(log)
         content = _read_log(log, tail=status != 0)
         if status == 0:
             print(content, end="")
@@ -286,6 +321,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--budget", type=float, required=True)
     parser.add_argument("--evidence", type=Path, required=True)
+    parser.add_argument("--mirrors", type=Path,
+                        help="directory of apt mirror lists; each retry starts at the next mirror")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     if not math.isfinite(args.budget):
@@ -297,7 +334,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("a command is required after --")
     args.evidence.mkdir(parents=True, exist_ok=True)
     with _subreaper():
-        return _run(command, args.evidence, started, started + args.budget)
+        return _run(command, args.evidence, started, started + args.budget, args.mirrors)
 
 
 if __name__ == "__main__":

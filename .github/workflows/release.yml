@@ -85,8 +85,8 @@ jobs:
 
     env:
       # conftest.py connects with `postgresql:///docs_test` and shells out to
-      # dropdb/createdb/psql; both are libpq, so these point the suite at the
-      # service container.
+      # the runner image's dropdb/createdb/psql; both are libpq, so these point
+      # the suite at the service container.
       PGHOST: localhost
       PGPORT: "5432"
       PGUSER: postgres
@@ -101,24 +101,6 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.15"
-
-      - name: Install the Postgres client
-        id: apt
-        # The runner image's client major version can change, so install it
-        # explicitly.
-        timeout-minutes: 5
-        run: |
-          EVIDENCE="$RUNNER_TEMP/apt-evidence"
-          echo "evidence=$EVIDENCE" >> "$GITHUB_OUTPUT"
-          sudo python3 scripts/ci/bounded_apt.py --budget 90 --evidence "$EVIDENCE/update" -- apt-get update --error-on=any -o Acquire::Retries=0 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
-          sudo python3 scripts/ci/bounded_apt.py --budget 180 --evidence "$EVIDENCE/install" -- apt-get install -o Acquire::Retries=0 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -y --no-install-recommends postgresql-client
-
-      - name: Upload apt evidence
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: apt-evidence-release
-          path: ${{ steps.apt.outputs.evidence }}
 
       - name: Install the build backend and the server's dependencies
         # requirements.txt is the SERVER's: the suite boots the FastAPI app
