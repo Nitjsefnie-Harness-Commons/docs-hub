@@ -147,6 +147,15 @@ def test_text_only_drops_markers_inside_skipped_content():
     assert cli._html_to_text(html) == "**kept text**\n"
 
 
+def test_text_only_separates_table_cells():
+    # A bold run ends at its cell; an empty cell and one with no end tag keep their place.
+    html = (b"<table><tr><th>load</th><th></th></tr>"
+            b"<tr><td><b>8.0s</b></td><td><b>0.06s</b><td>x</table>"
+            b"<template><td>hidden</td></template>")
+    assert cli._html_to_text(html) == (
+        "| load |\n\n| **8.0s** | **0.06s** | x\n")
+
+
 def test_text_only_collapses_whitespace_and_blank_runs():
     html = b"<p>a   \t  b</p><div></div><div></div><div></div><p>c</p>"
     assert cli._html_to_text(html) == "a b\n\nc\n"
