@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import mimetypes
 import os
@@ -119,14 +120,21 @@ def _request(method: str, path: str, *, data: bytes | None = None,
     for k, v in (headers or {}).items():
         req.add_header(k, v)
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            return resp.status, resp.read(), resp.headers.get("Content-Type", "")
-    except urllib.error.HTTPError as e:
-        return e.code, e.read(), e.headers.get("Content-Type", "")
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return resp.status, resp.read(), resp.headers.get("Content-Type", "")
+        except urllib.error.HTTPError as e:
+            return e.code, e.read(), e.headers.get("Content-Type", "")
     except urllib.error.URLError as e:
-        print(f"ERROR: connection to {_base_url()} failed: {e.reason}",
-              file=sys.stderr)
-        sys.exit(1)
+        failure = str(e.reason)
+    except (OSError, http.client.HTTPException) as e:
+        # Raised after the request went out, so the hub may have acted on it. The repr
+        # escapes whatever bytes a broken status line held.
+        failure = repr(e)
+        if method != "GET":
+            failure += "; the outcome is unknown, check before retrying"
+    print(f"ERROR: connection to {_base_url()} failed: {failure}", file=sys.stderr)
+    sys.exit(1)
 
 
 def _qs_escape(s: str) -> str:
