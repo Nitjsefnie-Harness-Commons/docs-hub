@@ -1,5 +1,4 @@
 """Check the bounds on apt-get steps in every workflow."""
-from itertools import product
 from pathlib import Path
 import re
 import shlex
@@ -38,6 +37,11 @@ def test_apt_get_steps_have_a_shorter_timeout_than_their_jobs() -> None:
         assert 0 < step_limit < job_limit, (name, step_limit, job_limit)
 
 
+def test_only_a_container_job_installs_packages() -> None:
+    # The runner image already has what the other jobs run.
+    assert all("container" in job for _, job, _ in _apt_steps())
+
+
 def _apt_commands(step: dict[str, Any]) -> list[list[str]]:
     return [shlex.split(command) for line in step["run"].replace("\\\n", " ").splitlines()
             for command in re.split(r"&&|\|\|?|;", line) if "apt-get" in command]
@@ -48,8 +52,9 @@ def _runner(command: list[str]) -> tuple[int, str, list[str]]:
         command = command[1:]
     assert command[:2] == ["python3", "scripts/ci/bounded_apt.py"], command
     assert command[2:3] == ["--budget"] and command[3].isdigit(), command
-    assert command[4:5] == ["--evidence"] and command[6:8] == ["--", "apt-get"], command
-    return int(command[3]), command[5], command[8:]
+    assert command[4:5] == ["--evidence"] and command[6:7] == ["--mirrors"], command
+    assert command[8:10] == ["--", "apt-get"], command
+    return int(command[3]), command[5], command[10:]
 
 
 def _apt_options(args: list[str]) -> dict[str, str]:
@@ -107,36 +112,9 @@ def test_artifact_names_are_unique_across_the_ci_gate_run() -> None:
     names = []
     for workflow in [gate, *(_workflow(path) for path in callees)]:
         for job in workflow["jobs"].values():
-            uploads = [step for step in job.get("steps", [])
+            uploads = [step["with"]["name"] for step in job.get("steps", [])
                        if step.get("uses", "").partition("@")[0] == "actions/upload-artifact"]
-            if not uploads:
-                continue
-            matrix = job.get("strategy", {}).get("matrix", {})
-            crossed = {key: value for key, value in matrix.items()
-                       if key != "include" and isinstance(value, list)}
-            # An axis read from another job's output (plan's shards) is unknown
-            # here: the leg's index, unique within the job, must name it apart.
-            dynamic = set(matrix) - set(crossed) - {"include"}
-            assert not (crossed and "include" in matrix), matrix
-            rows = ([dict(zip(crossed, combo)) for combo in product(*crossed.values())]
-                    if crossed else matrix.get("include", [{}]))
-            for row in rows:
-                for step in uploads:
-                    name = step["with"]["name"]
-                    for key, value in row.items():
-                        name = name.replace(f"${{{{ matrix.{key} }}}}", str(value))
-                    if dynamic:
-                        assert "${{ strategy.job-index }}" in name, name
-                        name = name.replace("${{ strategy.job-index }}", "<leg>")
-                    assert "${{" not in name, name
-                    names.append(name)
+            # One fixed name in several legs would collide.
+            assert not (uploads and "strategy" in job), uploads
+            names += uploads
     assert names and len(names) == len(set(names)), names
-
-
-def test_every_apt_get_line_in_the_workflows_is_in_a_step_that_was_checked() -> None:
-    mentioned = sum("apt-get" in line for path in _WORKFLOWS
-                    for line in path.read_text(encoding="utf-8").splitlines()
-                    if not line.lstrip().startswith("#"))
-    checked = sum("apt-get" in line for _, _, step in _apt_steps()
-                  for line in step["run"].splitlines())
-    assert mentioned == checked

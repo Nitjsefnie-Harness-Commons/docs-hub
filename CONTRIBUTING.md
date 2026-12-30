@@ -419,14 +419,18 @@ and `trixie-updates` carry it. A `debian` upload no later than the image's
 snapshot can therefore still be missing from both, so the step reads the
 `trixie-proposed-updates` index at that snapshot and, when it lists
 `libc6-dbg` at the image's version, takes the image's own snapshot as the
-timestamp. A failed request, a timeout, an answer over 1 MiB, an index that
-expands past 16 MiB or an answer it cannot use fails the step before the file
-is replaced. It writes the snapshot's two sources and a third stanza for that
-archive at that timestamp (`speed_pins.py sources --snapshot --first-seen`)
-when the timestamp is later than the snapshot, or equal to it for `debian`:
-`trixie-security` for `debian-security`, and `trixie trixie-updates
-trixie-proposed-updates` for `debian`. Apt still reads only signed snapshot
-indexes. After `apt-get update` it installs valgrind at its candidate and
+timestamp. A request that fails or times out goes to
+`snapshot-cloudflare.debian.org`, another CDN in front of the same archive.
+Failure on both hosts, an answer over 1 MiB, an index that expands past 16 MiB
+or an answer it cannot use fails the step before the file is replaced. It
+writes the snapshot's two sources and a third stanza for that archive at that
+timestamp (`speed_pins.py sources --snapshot --mirrors --first-seen`) when the
+timestamp is later than the snapshot, or equal to it for `debian`:
+`trixie-security` for `debian-security`, and `trixie-proposed-updates` for
+`debian`. Each source reads its host from an apt mirror list with both hosts:
+apt turns to the second when the first refuses or stalls, and
+`scripts/ci/bounded_apt.py --mirrors` starts each retry at the other one, for a
+host that is only slow. Apt still reads only signed snapshot indexes. After `apt-get update` it installs valgrind at its candidate and
 `libc6-dbg` at the image's own `libc6` version (`speed_pins.py packages`, from
 `apt-cache policy` and `dpkg-query`), and fails when apt's `libc6-dbg`
 candidate is any other version.

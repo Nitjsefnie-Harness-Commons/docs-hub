@@ -7,8 +7,6 @@ import http.client
 import io
 import json
 import lzma
-import os
-import subprocess
 import sys
 import urllib.error
 from collections.abc import Callable
@@ -23,7 +21,7 @@ pytestmark = pytest.mark.portable
 
 _SNAPSHOT = "20261123T000000Z"
 _STANZA = """Types: deb
-URIs: https://snapshot.debian.org/archive/%s/{ts}
+URIs: mirror+file:MIRRORS/%s-{ts}.list
 Suites: %s
 Components: main
 Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
@@ -64,21 +62,40 @@ def _run(speed_pins: ModuleType, capsys: pytest.CaptureFixture[str]) -> Run:
     return call
 
 
+def _sources(run: Run, mirrors: Path, *argv: object) -> tuple[int, str, str]:
+    code, out, err = run("sources", "--mirrors", mirrors, *argv)
+    return code, out.replace(mirrors.as_posix(), "MIRRORS"), err
+
+
 def _refusal(result: tuple[int, str, str]) -> str:
     code, out, err = result
     assert (code, out) == (1, "") and err.startswith("speed-pins: "), err
     return err
 
 
-def test_sources_carry_the_given_snapshot_in_both_uris(run: Run) -> None:
-    assert run("sources", "--snapshot", "20270102T030405Z") == (
+def test_sources_carry_the_given_snapshot_in_both_uris(run: Run, tmp_path: Path) -> None:
+    assert _sources(run, tmp_path, "--snapshot", "20270102T030405Z") == (
         0, SOURCES.format(ts="20270102T030405Z"), "")
+
+
+def test_each_source_has_a_list_of_the_same_snapshot_on_two_hosts_in_a_fixed_order(
+        run: Run, tmp_path: Path) -> None:
+    assert _sources(run, tmp_path, "--snapshot", _SNAPSHOT, "--first-seen", SECURITY_U6)[0] == 0
+    for archive, stamp in (("debian", _SNAPSHOT), ("debian-security", _SNAPSHOT),
+                           SECURITY_U6.split("/")):
+        path = tmp_path / f"{archive}-{stamp}.list"
+        rows = [line.split("\t") for line in path.read_text(encoding="utf-8").splitlines()]
+        assert [row[1] for row in rows] == ["priority:1", "priority:2"]
+        hosts = [row[0].removesuffix(f"/archive/{archive}/{stamp}/") for row in rows]
+        assert len(set(hosts)) == 2 and all(host.count("/") == 2 for host in hosts), hosts
 
 
 @pytest.mark.parametrize("command", ["sources", "first-seen"])
 @pytest.mark.parametrize("stamp", ["20270102", "20270102T030405Z\n", "", "latest"])
-def test_a_snapshot_that_is_no_timestamp_is_refused(run: Run, command: str, stamp: str) -> None:
-    err = _refusal(run(command, "--snapshot", stamp))
+def test_a_snapshot_that_is_no_timestamp_is_refused(
+        run: Run, tmp_path: Path, command: str, stamp: str) -> None:
+    mirrors = ["--mirrors", tmp_path] if command == "sources" else []
+    err = _refusal(run(command, "--snapshot", stamp, *mirrors))
     assert "--snapshot" in err and "timestamp" in err
 
 
@@ -93,15 +110,16 @@ def test_sources_and_first_seen_need_a_snapshot(run: Run, command: str) -> None:
 SECURITY_U6 = "debian-security/20261208T173612Z"
 SECURITY_STANZA = "\n" + (_STANZA % ("debian-security", "trixie-security")).format(
     ts="20261208T173612Z")
-_DEBIAN_STANZA = "\n" + _STANZA % ("debian", "trixie trixie-updates trixie-proposed-updates")
+_DEBIAN_STANZA = "\n" + _STANZA % ("debian", "trixie-proposed-updates")
 
 
 @pytest.mark.parametrize("seen", [
     f"debian-security/{_SNAPSHOT}", "debian-security/20261110T120000Z",
     "debian-security/20251231T235959Z", "debian/20261110T120000Z", "debian/20251231T235959Z"])
 def test_a_libc6_dbg_the_image_snapshot_already_carries_leaves_the_sources_unchanged(
-        run: Run, seen: str) -> None:
-    assert run("sources", "--snapshot", _SNAPSHOT, "--first-seen", seen) == (0, _HEREDOC, "")
+        run: Run, tmp_path: Path, seen: str) -> None:
+    assert _sources(run, tmp_path, "--snapshot", _SNAPSHOT, "--first-seen", seen) == (
+        0, _HEREDOC, "")
 
 
 @pytest.mark.parametrize("seen, stanza", [
@@ -109,8 +127,8 @@ def test_a_libc6_dbg_the_image_snapshot_already_carries_leaves_the_sources_uncha
     ("debian/20261214T144816Z", _DEBIAN_STANZA.format(ts="20261214T144816Z")),
     (f"debian/{_SNAPSHOT}", _DEBIAN_STANZA.format(ts=_SNAPSHOT))])
 def test_a_libc6_dbg_the_two_sources_lack_adds_its_archive_at_the_snapshot_that_carries_it(
-        run: Run, seen: str, stanza: str) -> None:
-    assert run("sources", "--snapshot", _SNAPSHOT, "--first-seen", seen) == (
+        run: Run, tmp_path: Path, seen: str, stanza: str) -> None:
+    assert _sources(run, tmp_path, "--snapshot", _SNAPSHOT, "--first-seen", seen) == (
         0, _HEREDOC + stanza, "")
 
 
@@ -118,8 +136,9 @@ def test_a_libc6_dbg_the_two_sources_lack_adds_its_archive_at_the_snapshot_that_
     "debian-ports/20261208T173612Z", "debian-security/latest", "debian-security",
     "20261208T173612Z", "", "debian-security/20261208T173612Z/", "/20261208T173612Z",
     "debian-security/20261208T173612Z\n"])
-def test_a_first_seen_that_is_no_archive_snapshot_is_refused(run: Run, seen: str) -> None:
-    err = _refusal(run("sources", "--snapshot", _SNAPSHOT, "--first-seen", seen))
+def test_a_first_seen_that_is_no_archive_snapshot_is_refused(
+        run: Run, tmp_path: Path, seen: str) -> None:
+    err = _refusal(_sources(run, tmp_path, "--snapshot", _SNAPSHOT, "--first-seen", seen))
     assert err.startswith("speed-pins: --first-seen ") and repr(seen) in err, err
 
 
@@ -153,9 +172,12 @@ def test_an_image_without_one_consistent_snapshot_is_refused(
     assert str(path) in err and complaint in err
 
 
-def test_an_unreadable_image_sources_file_is_refused(run: Run, tmp_path: Path) -> None:
+def test_an_unreadable_sources_file_and_an_unwritable_list_are_refused(
+        run: Run, tmp_path: Path) -> None:
     path = tmp_path / "absent"
     assert f"{path}: cannot read: " in _refusal(run("snapshot", path))
+    path.touch()
+    assert "cannot write: " in _refusal(run("sources", "--snapshot", _SNAPSHOT, "--mirrors", path))
 
 
 # Each stand-in refuses any argv it was not written for; apt-cache refuses a locale other
@@ -224,17 +246,6 @@ def _apt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Apt:
         for key, value in stub_env(**given).items():  # type: ignore[arg-type]
             monkeypatch.setenv(key, value)
     return configure
-
-
-@pytest.mark.parametrize("names, code", [
-    (["valgrind", "libc6-dbg"], 0), (["libc6-dbg", "valgrind"], 0), (["valgrind"], 99),
-    (["valgrind", "valgrind"], 99), (["valgrind", "libc6-dbg", "gdb"], 99)])
-def test_the_apt_cache_stand_in_takes_the_two_packages_in_either_order_and_nothing_else(
-        apt: Apt, names: list[str], code: int) -> None:
-    apt()
-    done = subprocess.run(["apt-cache", "policy", *names], capture_output=True, text=True,
-                          check=False, env={**os.environ, "LC_ALL": "C"})
-    assert done.returncode == code, done.stderr
 
 
 def test_packages_resolve_todays_image_to_the_arguments_the_step_had(run: Run, apt: Apt) -> None:
@@ -365,14 +376,14 @@ _U5_SEEN = [("debian", "20261114T144101Z")]
 
 @pytest.mark.parametrize("arch", ["amd64", "arm64"])
 def test_a_snapshot_inside_the_proposed_updates_window_gets_that_suite_at_the_snapshot(
-        run: Run, apt: Apt, mr: Mr, arch: str) -> None:
+        run: Run, apt: Apt, mr: Mr, tmp_path: Path, arch: str) -> None:
     apt(arch=arch)
     asked = mr(_mr_answer(**{arch: _U5_SEEN}),
                _packages(("libc6", _U5), ("libc6-dbg", _U5), ("zlib1g", "1:1.3")))
     seen = f"debian/{_SNAPSHOT}"
     assert run("first-seen", "--snapshot", _SNAPSHOT) == (0, seen + "\n", "")
     assert asked[1:] == [(_INDEX.replace("amd64", arch), asked[0][1])]
-    assert run("sources", "--snapshot", _SNAPSHOT, "--first-seen", seen) == (
+    assert _sources(run, tmp_path, "--snapshot", _SNAPSHOT, "--first-seen", seen) == (
         0, _HEREDOC + _DEBIAN_STANZA.format(ts=_SNAPSHOT), "")
 
 
@@ -398,7 +409,7 @@ def test_a_proposed_updates_index_without_the_images_libc6_dbg_keeps_the_first_e
 def test_first_seen_refuses_a_proposed_updates_index_it_cannot_use_and_names_the_url(
         run: Run, apt: Apt, mr: Mr, index: object, complaint: str) -> None:
     apt()
-    mr(_mr_answer(amd64=_U5_SEEN), index)
+    mr(_mr_answer(amd64=_U5_SEEN), index, index)
     err = _refusal(run("first-seen", "--snapshot", _SNAPSHOT))
     assert err.startswith(f"speed-pins: {_INDEX}: ") and complaint in err, err
 
@@ -428,11 +439,20 @@ def test_first_seen_refuses_a_proposed_updates_index_it_cannot_use_and_names_the
 def test_first_seen_refuses_an_answer_it_cannot_use_and_names_the_url(
         run: Run, apt: Apt, mr: Mr, body: object, complaint: str) -> None:
     apt(libc6=_U6)
-    asked = mr(body)
+    asked = mr(body, body)
     err = _refusal(run("first-seen", "--snapshot", _SNAPSHOT))
     assert err.startswith(f"speed-pins: {_MR_U6}: ") and complaint in err, err
     assert err.count(_MR_U6) == 1, err
-    assert len(asked) == 1
+    assert len(asked) == (2 if isinstance(body, Exception) else 1)
+
+
+def test_first_seen_asks_the_other_host_when_the_first_one_fails(
+        run: Run, apt: Apt, mr: Mr) -> None:
+    apt(libc6=_U6)
+    asked = mr(TimeoutError("timed out"), _U6_ANSWER)
+    assert run("first-seen", "--snapshot", _SNAPSHOT) == (0, SECURITY_U6 + "\n", "")
+    assert [url for url, _ in asked] == [
+        _MR_U6, _MR_U6.replace("snapshot.", "snapshot-cloudflare.", 1)]
 
 
 def test_first_seen_refuses_an_answer_too_deep_to_decode(

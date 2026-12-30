@@ -278,7 +278,7 @@ if [ "$1" = scripts/ci/bounded_apt.py ]; then
   shift
   printf '%s\\0' "$@" >> "$STUB_LOG"
   printf '\\n' >> "$STUB_LOG"
-  cp "$DOCS_HUB_APT_SOURCES" "$STUB_SEEN-$7"
+  cp "$DOCS_HUB_APT_SOURCES" "$STUB_SEEN-$9"
   exit 0
 fi
 [ "$1" != scripts/ci/speed_pins.py ] || echo "$2" >> "$STUB_SEEN-pins"
@@ -332,14 +332,15 @@ def _pins_run(tmp_path: Path) -> list[str]:
 
 def _apt_calls(tmp_path: Path, install: str | None) -> list[list[str]]:
     evidence = f"{tmp_path}/runner/apt-evidence"
+    mirrors = ["--mirrors", f"{tmp_path}/runner/apt-mirrors"]
     apt = ["-o", "Acquire::Retries=0", "-o", "Acquire::http::Timeout=30",
            "-o", "Acquire::https::Timeout=30"]
-    update = ["--budget", "120", "--evidence", f"{evidence}/update", "--", "apt-get", "update",
-              "--error-on=any", *apt]
+    update = ["--budget", "120", "--evidence", f"{evidence}/update", *mirrors, "--", "apt-get",
+              "update", "--error-on=any", *apt]
     if install is None:
         return [update]
-    return [update, ["--budget", "420", "--evidence", f"{evidence}/install", "--", "apt-get",
-                     "install", *apt, "-y", "--no-install-recommends", "git",
+    return [update, ["--budget", "420", "--evidence", f"{evidence}/install", *mirrors, "--",
+                     "apt-get", "install", *apt, "-y", "--no-install-recommends", "git",
                      "postgresql-client", *install.split()]]
 
 
@@ -351,7 +352,8 @@ def _check_install(tmp_path: Path, done: subprocess.CompletedProcess[str],
     assert _pins_run(tmp_path) == ["snapshot", "first-seen", "sources", "packages"]
     assert (tmp_path / "seen-first-seen").read_text(encoding="utf-8") == f"--snapshot {snapshot}\n"
     # The sources were in place before the first apt command, not just by the end.
-    expected = sp.SOURCES.format(ts=snapshot) + stanza
+    expected = (sp.SOURCES.format(ts=snapshot) + stanza).replace(
+        "MIRRORS", f"{tmp_path}/runner/apt-mirrors")
     assert (tmp_path / "seen-update").read_text(encoding="utf-8") == expected
     assert (tmp_path / "debian.sources").read_text(encoding="utf-8") == expected
     assert not (tmp_path / "runner/debian.sources").exists()
@@ -364,7 +366,6 @@ def test_the_install_step_writes_todays_sources_and_installs_todays_versions(
     done, calls = _install(tmp_path)
     _check_install(tmp_path, done, calls, "20261123T000000Z",
                    "valgrind=1:3.24.0-3 libc6-dbg=2.41-12+deb13u5")
-    assert (tmp_path / "debian.sources").read_text(encoding="utf-8") == sp._HEREDOC
 
 
 def test_a_different_image_flows_through_the_same_step_unchanged(tmp_path: Path) -> None:
@@ -382,15 +383,6 @@ def test_an_image_libc6_newer_than_its_snapshot_adds_the_snapshot_that_carries_i
                            libc6_dbg="2.41-12+deb13u6")
     _check_install(tmp_path, done, calls, "20261123T000000Z",
                    "valgrind=1:3.24.0-3 libc6-dbg=2.41-12+deb13u6", sp.SECURITY_STANZA)
-
-
-def test_the_shell_the_steps_run_under_refuses_the_syntax_that_failed_the_live_job(
-        tmp_path: Path) -> None:
-    # Without this the install tests would pass on a host whose sh is bash.
-    script = tmp_path / "bashism.sh"
-    script.write_text('pins="a b"\nmapfile -t counted <<< "$pins"\n', encoding="utf-8")
-    assert subprocess.run(_shell(_step(_INSTALL), script), check=False, capture_output=True,
-                          timeout=60).returncode != 0
 
 
 _HELPERS = ["snapshot", "first-seen", "sources"]

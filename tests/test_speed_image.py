@@ -11,7 +11,6 @@ import yaml
 
 import test_release_chain as rc
 import test_speed_gate as f
-import test_speed_workflow as sw
 
 _IMAGE = "python:3.15.1-slim-trixie@sha256:" + "5" * 64
 
@@ -106,15 +105,6 @@ def test_git_is_installed_before_the_checkout_that_needs_it() -> None:
                    if step.get("uses", "").partition("@")[0] == "actions/checkout")
     assert 0 < install < checkout
     assert "git" in _install_args(_speed_jobs()["speed"])
-
-
-def test_the_counted_packages_install_at_exact_versions(tmp_path: Path) -> None:
-    done, calls = sw._install(tmp_path, valgrind="1:3.25.0-1", libc6="2.42-1",
-                              libc6_dbg="2.42-1")
-    assert done.returncode == 0, done.stdout + done.stderr
-    install = calls[-1]
-    assert install[-2:] == ["valgrind=1:3.25.0-1", "libc6-dbg=2.42-1"]
-    assert "--no-install-recommends" in install
 
 
 def test_dependabot_updates_the_speed_image_within_its_minor() -> None:

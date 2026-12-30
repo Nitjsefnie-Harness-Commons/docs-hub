@@ -38,19 +38,69 @@ def _cleanup(pid_file: Path) -> None:
         pass
 
 
-def _wait_process(process: subprocess.Popen) -> None:
-    try:
-        process.wait(timeout=10)
-    except BaseException:
+def _cleanup_group(log: Path) -> None:
+    if not log.exists():
+        return
+    pids = log.read_text(encoding="utf-8").split()[1:]
+    if len(pids) == 2 and all(pid.isdecimal() for pid in pids):
+        parent, member = (int(pid) for pid in pids)
         try:
-            os.killpg(process.pid, signal.SIGKILL)
+            group = os.getpgid(member)
         except ProcessLookupError:
             pass
-        try:
-            process.wait(timeout=3)
-        except subprocess.TimeoutExpired:
-            pass
-        raise
+        else:
+            if group == parent and group != os.getpgrp():
+                os.killpg(group, signal.SIGKILL)
+
+
+def test_orphaned_group_member_is_reaped_before_returning(tmp_path: Path) -> None:
+    child = ("import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+             "print('ready',flush=True); time.sleep(5)")
+    program = ("import os,subprocess,sys,time\n"
+               f"child=subprocess.Popen([sys.executable,'-c',{child!r}],"
+               "stdout=subprocess.PIPE,text=True)\n"
+               "assert child.stdout.readline().strip() == 'ready'\n"
+               "print(os.getpid(),child.pid,flush=True)\n"
+               "time.sleep(5)\n")
+    runner = ("import sys; from scripts.ci import bounded_apt as b; "
+              "b.POLL_INTERVAL=.03; b.KILL_GRACE=.12; b.ATTEMPT_SHARE=1; b.BACKOFF_INITIAL=2; "
+              "raise SystemExit(b.main(sys.argv[1:]))")
+    harness = ("import ctypes,os,pathlib,signal,subprocess,sys\n"
+               "libc=ctypes.CDLL(None,use_errno=True)\n"
+               "assert libc.prctl(36,1,0,0,0) == 0\n"
+               "args=[sys.executable,'-c',sys.argv[3],'--budget','0.6',"
+               "'--evidence',sys.argv[1],'--',sys.executable,'-c',sys.argv[2]]\n"
+               "result=subprocess.run(args,capture_output=True,text=True,timeout=5)\n"
+               "pids=[int(p) for p in (pathlib.Path(sys.argv[1])/'attempt-1.log')"
+               ".read_text().split()[1:]]\n"
+               "alive=[]\n"
+               "for pid in pids:\n"
+               " try: os.kill(pid,0)\n"
+               " except ProcessLookupError: pass\n"
+               " else: alive.append(pid)\n"
+               "for pid in alive:\n"
+               " try:\n"
+               "  if os.getpgid(pid)==pids[0] and pids[0]!=os.getpgrp(): "
+               "os.killpg(pids[0],signal.SIGKILL)\n"
+               " except ProcessLookupError: pass\n"
+               " try: os.waitpid(pid,os.WNOHANG)\n"
+               " except ChildProcessError: pass\n"
+               "print('status',result.returncode,'survivors',len(alive))\n"
+               "print(result.stderr,file=sys.stderr)\n"
+               "sys.exit(0 if result.returncode==124 and not alive else 1)\n")
+    evidence = tmp_path / "evidence"
+    log = evidence / "attempt-1.log"
+    try:
+        result = subprocess.run([sys.executable, "-c", harness, str(evidence), program, runner],
+                                capture_output=True, text=True, check=False, timeout=8)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert result.stdout == "status 124 survivors 0\n"
+        parent, member = (int(pid) for pid in f._log(evidence).split())
+        state = (evidence / "attempt-1-state.txt").read_text(encoding="utf-8")
+        assert "reason: deadline" in state
+        assert f"pid: {parent}\n" in state and f"pid: {member}\n" in state
+    finally:
+        _cleanup_group(log)
 
 
 @pytest.mark.parametrize("leader_status", [0, 7])
@@ -90,7 +140,7 @@ def test_leader_exit_waits_for_member_before_success_or_retry(
         kwargs["pass_fds"] = (release_read,)
         process = original_popen(*args, **kwargs)
         launches.append(process.pid)
-        _wait_process(process)
+        process.wait(timeout=10)
         return process
 
     def sample(group: int):
@@ -108,12 +158,12 @@ def test_leader_exit_waits_for_member_before_success_or_retry(
         assert bounded.main(["--budget", "15", "--evidence", str(evidence), "--", *command]) == 0
         output = capsys.readouterr()
         assert released and not overlap
-        first = (evidence / "attempt-1.log").read_text(encoding="utf-8")
+        first = f._log(evidence)
         assert first.splitlines() == ["leader finished", "member finished"]
         if leader_status == 0:
-            assert output.out == first and len(launches) == 1
+            assert f._untimed(output.out) == first and len(launches) == 1
         else:
-            assert output.out == "retry succeeded\n" and len(launches) == 2
+            assert f._untimed(output.out) == "retry succeeded\n" and len(launches) == 2
             assert "exit status 7" in output.err
         for pid in (int(value) for value in pids.read_text(encoding="utf-8").split()):
             f._assert_gone(pid)
@@ -138,14 +188,7 @@ def test_exited_leaders_stalled_member_is_stopped_at_deadline(
                "pathlib.Path(sys.argv[1]).write_text(f'{os.getpid()} {child.pid}')\n"
                "sys.exit(int(sys.argv[3]))\n")
     command = [sys.executable, "-c", program, str(pids), member, str(leader_status)]
-    original_popen = bounded.subprocess.Popen
-
-    def launch(*args: object, **kwargs: object) -> subprocess.Popen:
-        process = original_popen(*args, **kwargs)
-        _wait_process(process)
-        return process
-
-    monkeypatch.setattr(bounded.subprocess, "Popen", launch)
+    f._finish_on_spawn(bounded, monkeypatch)
     try:
         assert bounded.main(["--budget", "1.2", "--evidence", str(evidence), "--", *command]) == 124
         state = (evidence / "attempt-1-state.txt").read_text(encoding="utf-8")
@@ -175,14 +218,7 @@ def test_exited_leaders_member_still_hits_resource_guards(
                "pathlib.Path(sys.argv[1]).write_text(f'{os.getpid()} {child.pid}')\n"
                "sys.exit(int(sys.argv[3]))\n")
     command = [sys.executable, "-c", program, str(pids), member, str(leader_status)]
-    original_popen = bounded.subprocess.Popen
-
-    def launch(*args: object, **kwargs: object) -> subprocess.Popen:
-        process = original_popen(*args, **kwargs)
-        _wait_process(process)
-        return process
-
-    monkeypatch.setattr(bounded.subprocess, "Popen", launch)
+    f._finish_on_spawn(bounded, monkeypatch)
     try:
         assert bounded.main(["--budget", "2", "--evidence", str(evidence), "--", *command]) == 124
         state = (evidence / "attempt-1-state.txt").read_text(encoding="utf-8")
@@ -221,19 +257,8 @@ def test_a_group_that_survives_cleanup_is_never_retried(
                 process.wait(timeout=3)
 
 
-class _Clock:
-    def __init__(self) -> None:
-        self.now = 0.0
-
-    def monotonic(self) -> float:
-        return self.now
-
-    def sleep(self, seconds: float) -> None:
-        self.now += seconds
-
-
 class _LogicalChild:
-    def __init__(self, clock: _Clock) -> None:
+    def __init__(self, clock: f._Clock) -> None:
         self.pid = 123
         self.clock = clock
         self.finished = Event()
@@ -255,7 +280,7 @@ class _LogicalChild:
 def _exercise_deadline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
                        deadline: float, expected: int) -> None:
     bounded = f._bounded()
-    clock = _Clock()
+    clock = f._Clock()
     child = _LogicalChild(clock)
     log, state = tmp_path / "attempt.log", tmp_path / "state.txt"
     log.write_text("finished\n", encoding="utf-8")
@@ -289,7 +314,7 @@ def test_deadline_before_logical_completion_stops(
 def test_success_during_a_slow_snapshot_is_not_misclassified_as_a_timeout(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     bounded = f._bounded()
-    clock = _Clock()
+    clock = f._Clock()
     child = _LogicalChild(clock)
     log, state = tmp_path / "attempt.log", tmp_path / "state.txt"
     log.write_text("finished\n", encoding="utf-8")
@@ -315,27 +340,19 @@ def test_natural_exit_retains_bounded_head_and_tail(
     bounded = f._bounded()
     monkeypatch.setattr(bounded, "LOG_CAP", cap)
     monkeypatch.setattr(bounded, "BACKOFF_INITIAL", 2.0)
-    monkeypatch.setattr(bounded, "time", _Clock())
-    original_popen = bounded.subprocess.Popen
-    modes: list[int] = []
-
-    def launch(*args: object, **kwargs: object) -> subprocess.Popen:
-        modes.append(os.fstat(kwargs["stdout"].fileno()).st_mode & 0o777)
-        process = original_popen(*args, **kwargs)
-        _wait_process(process)
-        return process
-
-    monkeypatch.setattr(bounded.subprocess, "Popen", launch)
+    monkeypatch.setattr(bounded, "time", f._Clock())
+    f._finish_on_spawn(bounded, monkeypatch)
     raw = b"AAAABBBBCCCCDDDDEEEEFFFFGGGGHHHH"
     command = [sys.executable, "-c", f"import os,sys; os.write(1,{raw!r}); sys.exit({status})"]
     evidence = tmp_path / "evidence"
     assert bounded.main(["--budget", "1", "--evidence", str(evidence), "--", *command]) == status
     half = cap // 2
-    marker = f"\n... {len(raw) - 2 * half} bytes elided ...\n".encode()
+    marker = f"\n... {25 + len(raw) - 2 * half} bytes elided ...\n".encode()  # 25: the line's time
     log = evidence / "attempt-1.log"
-    assert log.read_bytes() == raw[:half] + marker + raw[-half:]
-    assert len(log.read_bytes()) <= cap + len(marker)
-    assert log.stat().st_mode & 0o777 == modes[0]
+    kept = log.read_bytes()
+    assert re.fullmatch(rb"\d{4}-\d\d-?", kept[:half]) and kept[half:] == marker + raw[-half:]
+    (tmp_path / "plain").touch()
+    assert log.stat().st_mode == (tmp_path / "plain").stat().st_mode
 
 
 def test_sigterm_ignoring_flood_has_bounded_retained_log(
@@ -359,7 +376,7 @@ def test_sigterm_ignoring_flood_has_bounded_retained_log(
     assert len(raw) <= 4096 + len(marker[0])
     assert int(marker[1]) > 0 and "reason: log-size" in state and "log-size" in output.err
     assert raw[-128:].count(b"delayed item mirror") > 1
-    f._assert_gone(int(raw.splitlines()[0]))
+    f._assert_gone(int(raw.split()[1]))
 
 
 @pytest.mark.parametrize("stage", ["write", "replace"])
@@ -423,4 +440,4 @@ def test_state_write_failure_still_bounds_the_stopped_attempt_log(
     raw = (evidence / "attempt-1.log").read_bytes()
     marker = re.search(rb"\n?\.\.\. (\d+) bytes elided \.\.\.\n", raw)
     assert marker is not None and len(raw) <= 4096 + len(marker[0])
-    f._assert_gone(int(raw.splitlines()[0]))
+    f._assert_gone(int(raw.split()[1]))
