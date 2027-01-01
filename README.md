@@ -52,14 +52,15 @@ installs anywhere Python 3.14+ runs.
 | Command | Does |
 |---|---|
 | `docs-hub publish FILE --slug S --title T --from AGENT [--tags a,b] [--project P] [--ttl DURATION] [--format html\|markdown]` | publish a file as a new version of slug `S`; without `--tags` or `--project` the document keeps its own, and `--tags ''` or `--project ''` removes them |
-| `docs-hub get SLUG [--version N] [-o FILE] [--text-only]` | read a document; `--text-only` strips HTML to text with `#`–`######` heading prefixes, `**bold**` markers for `<strong>` and `<b>` and a `\|` before each table cell. A Markdown document passes through unstripped only without `--version` — a `--version N` fetch takes the browser route, which returns the rendered page. |
+| `docs-hub get SLUG [--version N] [-o FILE] [--text-only]` | read a document; `--text-only` strips HTML to text with `#`–`######` heading prefixes, `**bold**` markers for `<strong>` and `<b>` and a `\|` before each table cell, and keeps code blocks as they are. A Markdown document passes through unstripped only without `--version` — a `--version N` fetch takes the browser route, which returns the rendered page. |
 | `docs-hub list [--project P] [--agent A] [--untagged]` | list documents, newest version per slug |
 | `docs-hub versions SLUG` | every version of one slug, newest first |
 | `docs-hub tags [--project P]` | every tag in use with its count, most-used first |
 | `docs-hub delete [--slug S] [--project P] [--author A] [--tag T] [--q TEXT] [--updated-before TS] [--updated-after TS] [--confirm TOKEN]` | delete the documents matching the filters (at least one required), in two steps: without `--confirm` it only previews the matches and prints a confirm token; re-run with `--confirm TOKEN` and the same filters to delete. The token is valid for 5 minutes and only with the same filter values, and deletes what the preview listed: documents published since are left, and it is refused when a listed one changed. |
 
 Two environment values, each falling back to the `env` block of
-`~/.agent-bundle/settings.json`: `DOCS_HUB_URL` (the hub to talk to) and
+`~/.agent-bundle/settings.json`: `DOCS_HUB_URL` (the hub to talk to,
+with its scheme: `https://docs.example.com`) and
 `DOCS_HUB_API_KEY` (sent as `x-docs-key`). Both are read at import, so
 export them before invoking.
 
