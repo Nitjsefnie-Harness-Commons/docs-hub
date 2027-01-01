@@ -278,7 +278,7 @@ function renderIndex() {
   `;
 }
 
-function wireIndex(searchWasFocused, sortWasFocused) {
+function wireIndex(searchSelection, sortWasFocused) {
   const reroute = () => render();
   $('#f-q')?.addEventListener('input', (e) => { FILTER.q = e.target.value; reroute(); });
   $('#f-project')?.addEventListener('change', (e) => { FILTER.project = e.target.value; reroute(); });
@@ -301,11 +301,11 @@ function wireIndex(searchWasFocused, sortWasFocused) {
     Object.assign(FILTER, { q: '', project: '', agent: '', tag: '' });
     reroute();
   });
-  if (searchWasFocused) {
+  if (searchSelection) {
     const inp = $('#f-q');
     if (inp) {
       inp.focus();
-      inp.setSelectionRange(inp.value.length, inp.value.length);
+      inp.setSelectionRange(...searchSelection);
     }
   }
   if (sortWasFocused) {
@@ -610,13 +610,13 @@ async function render() {
   } catch (e) {
     html = renderError(e);
   }
-  const searchWasFocused =
-    !!(document.activeElement && document.activeElement.id === 'f-q');
-  const sortWasFocused = document.activeElement?.matches('button[data-sort]')
-    ? document.activeElement.dataset.sort : null;
+  const active = document.activeElement;
+  const searchSelection = active?.id === 'f-q'
+    ? [active.selectionStart, active.selectionEnd, active.selectionDirection] : null;
+  const sortWasFocused = active?.matches('button[data-sort]') ? active.dataset.sort : null;
   root.innerHTML = html;
   switch (route.name) {
-    case 'index':    wireIndex(searchWasFocused, sortWasFocused); break;
+    case 'index':    wireIndex(searchSelection, sortWasFocused); break;
     case 'versions': wireVersions(); break;
     case 'viewer':   wireDocViewer(route.slug); break;
   }

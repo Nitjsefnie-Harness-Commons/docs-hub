@@ -9,35 +9,16 @@ const INDEX = new URL('../public/index.html', import.meta.url);
 
 const API = {
   '/api/whoami': { ok: true, principal: 'human', user_id: 'reader' },
-  '/api/list': {
-    ok: true,
-    docs: [{
-      slug: 'plans/q4',
-      title: 'Q4 plan',
-      tags: ['plan'],
-      project: 'hub',
-      updated_at: '2026-10-01T12:00:00+00:00',
-      latest_version: 2,
-      posted_by: 'agent-a',
-      byte_size: 2048,
-      public: false,
-      expires_at: null,
-      format: 'html',
-      visits: 3,
-      last_visited_at: '2026-10-02T08:30:00+00:00',
-    }],
-  },
-  '/api/versions/plans/q4': {
-    ok: true,
-    versions: [{
-      version: 2,
-      posted_by: 'agent-a',
-      created_at: '2026-10-01T12:00:00+00:00',
-      byte_size: 2048,
-      sha256: 'a'.repeat(64),
-      format: 'html',
-    }],
-  },
+  '/api/list': { ok: true, docs: [{
+    slug: 'plans/q4', title: 'Q4 plan', tags: ['plan'], project: 'hub',
+    updated_at: '2026-10-01T12:00:00+00:00', latest_version: 2,
+    posted_by: 'agent-a', byte_size: 2048, format: 'html', public: false, expires_at: null,
+    visits: 3, last_visited_at: '2026-10-02T08:30:00+00:00',
+  }] },
+  '/api/versions/plans/q4': { ok: true, versions: [{
+    version: 2, posted_by: 'agent-a', created_at: '2026-10-01T12:00:00+00:00',
+    byte_size: 2048, sha256: 'a'.repeat(64), format: 'html',
+  }] },
 };
 
 function stubFetch(url, api = API) {
@@ -67,6 +48,25 @@ async function loadPage(hash, api = API) {
   }
   return dom;
 }
+
+test('filtering preserves the search caret and selection', async (t) => {
+  const dom = await loadPage('#/');
+  t.after(() => dom.window.close());
+  const { document, Event } = dom.window;
+  let field = document.getElementById('f-q');
+  field.focus();
+  const edits = [['xplan', [1, 1, 'none'], 0], ['plan', [1, 3, 'backward'], 1]];
+  for (const [value, range, matches] of edits) {
+    field.value = value;
+    field.setSelectionRange(...range);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((resolve) => setImmediate(resolve));
+    field = document.getElementById('f-q');
+    assert.equal(document.activeElement, field);
+    assert.deepEqual([field.selectionStart, field.selectionEnd, field.selectionDirection], range);
+    assert.equal(document.querySelectorAll('.docs-table a.t').length, matches);
+  }
+});
 
 for (const [name, hash] of [['the empty hash', ''], ['the hash', '#/']]) {
   test(`${name} ${JSON.stringify(hash)} renders the document index`, async (t) => {
