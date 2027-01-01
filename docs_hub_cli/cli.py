@@ -5,17 +5,14 @@ from __future__ import annotations
 import argparse
 import http.client
 import json
-import mimetypes
 import os
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-import uuid
 
 from . import __version__
 from ._settings import setting
-from ._text import html_to_text
 
 # The hub host is deployment identity: no literal in a script that ships to every machine.
 _DEFAULT_URL = setting("DOCS_HUB_URL", "")
@@ -82,7 +79,9 @@ def _qs_escape(s: str) -> str:
 
 def _multipart(fields: dict, file_field: str, filename: str,
                file_bytes: bytes) -> tuple[bytes, str]:
-    boundary = uuid.uuid4().hex
+    # Imported here, as in cmd_get: no other command needs it, and every start would pay for it.
+    import mimetypes
+    boundary = os.urandom(16).hex()
     parts = []
     for k, v in fields.items():
         parts.append(f"--{boundary}\r\n"
@@ -160,7 +159,10 @@ def cmd_get(args: argparse.Namespace) -> int:
         return 1
     # Stripping Markdown as HTML would eat every `<` construct in it.
     strip = args.text_only and not content_type.lower().startswith("text/markdown")
-    out = html_to_text(raw).encode("utf-8") if strip else raw
+    out = raw
+    if strip:
+        from ._text import html_to_text
+        out = html_to_text(raw).encode("utf-8")
     if args.output:
         try:
             with open(args.output, "wb") as f:
