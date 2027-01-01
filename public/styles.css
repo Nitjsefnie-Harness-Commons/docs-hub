@@ -292,10 +292,10 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 0; }
   color: var(--text-dim);
   border: 1px solid var(--border-2);
 }
-.tag { margin-right: 4px; }
+.tag { margin-right: 4px; cursor: pointer; }
 .ttl { cursor: default; }
 .tag.before::before { content: "#"; color: var(--text-faint); margin-right: 1px; }
-.tag.active {
+.tag[aria-pressed="true"] {
   background: var(--accent-soft);
   border-color: var(--accent-line);
   color: var(--accent);

@@ -121,10 +121,11 @@ function renderIndex() {
       const glyph = active ? (FILTER.sortDir === 'asc' ? '▲' : '▼') : '▼';
       const cls = active ? '' : 'inactive';
       const style = h.align === 'right' ? 'text-align:right' : '';
+      const sorted = active ? `aria-sort="${FILTER.sortDir}ending"` : '';
       const titleAttr = active
         ? `title="sort by ${h.label.toLowerCase()} — reverse"`
         : `title="sort by ${h.label.toLowerCase()}"`;
-      return `<th class="${cls}" style="${style}" ${titleAttr}><button type="button" data-sort="${h.key}">${esc(h.label)}<span class="arrow">${glyph}</span></button></th>`;
+      return `<th class="${cls}" style="${style}" ${sorted} ${titleAttr}><button type="button" data-sort="${h.key}">${esc(h.label)}<span class="arrow">${glyph}</span></button></th>`;
     })
     .join('');
 
@@ -137,13 +138,13 @@ function renderIndex() {
             ? `<span class="ttl" title="expires ${esc(absTime(d.expires_at))} UTC">⏳ ${countdown(d.expires_at)}</span>`
             : '';
           return `
-            <tr>
+            <tr data-slug="${esc(d.slug)}">
               <td class="title-cell">
                 <a class="t" href="#/d/${esc(d.slug)}">${esc(d.title)}</a>
                 <div class="slug"><span class="prompt">›</span>${esc(d.slug)}${fmt}${ttl}</div>
               </td>
               <td class="proj">${esc(d.project || '—')}</td>
-              <td class="tags">${d.tags.map((t) => `<span class="tag" data-tag="${esc(t)}">${esc(t)}</span>`).join('')}</td>
+              <td class="tags">${d.tags.map((t) => `<button type="button" class="tag" data-tag="${esc(t)}" aria-pressed="${FILTER.tag === t}">${esc(t)}</button>`).join('')}</td>
               <td class="agent">${esc(d.posted_by)}</td>
               <td class="upd">
                 <span class="rel">${age(d.updated_at)}</span>
@@ -169,7 +170,7 @@ function renderIndex() {
     <main class="main">
       <div class="filterbar">
         <div class="field">
-          <span class="label">search</span>
+          <label class="label" for="f-q">search</label>
           <input id="f-q" placeholder="title or slug…" value="${esc(FILTER.q)}" autocomplete="off">
         </div>
         <div class="field select">
@@ -203,39 +204,57 @@ function renderIndex() {
   `;
 }
 
-function wireIndex(searchSelection, sortWasFocused) {
-  const reroute = () => render();
-  $('#f-q')?.addEventListener('input', (e) => { FILTER.q = e.target.value; reroute(); });
-  $('#f-project')?.addEventListener('change', (e) => { FILTER.project = e.target.value; reroute(); });
-  $('#f-agent')?.addEventListener('change', (e) => { FILTER.agent = e.target.value; reroute(); });
-  $('#f-tag')?.addEventListener('change', (e) => { FILTER.tag = e.target.value; reroute(); });
+function wireIndex() {
+  $('#f-q')?.addEventListener('input', (e) => { FILTER.q = e.target.value; render(); });
+  $('#f-project')?.addEventListener('change', (e) => { FILTER.project = e.target.value; render(); });
+  $('#f-agent')?.addEventListener('change', (e) => { FILTER.agent = e.target.value; render(); });
+  $('#f-tag')?.addEventListener('change', (e) => { FILTER.tag = e.target.value; render(); });
+  wireDocsTable();
+}
+
+function wireDocsTable() {
   $$('button[data-sort]').forEach((button) =>
     button.addEventListener('click', () => {
       setSort(button.dataset.sort);
-      reroute();
+      render();
     }),
   );
   $$('.docs-table .tag[data-tag]').forEach((el) =>
     el.addEventListener('click', () => {
       FILTER.tag = FILTER.tag === el.dataset.tag ? '' : el.dataset.tag;
-      reroute();
+      render();
     }),
   );
   $('#clear-filters')?.addEventListener('click', (e) => {
     e.preventDefault();
     Object.assign(FILTER, { q: '', project: '', agent: '', tag: '' });
-    reroute();
+    render();
   });
-  if (searchSelection) {
-    const inp = $('#f-q');
-    if (inp) {
-      inp.focus();
-      inp.setSelectionRange(...searchSelection);
-    }
-  }
-  if (sortWasFocused) {
-    $(`button[data-sort="${sortWasFocused}"]`)?.focus();
-  }
+}
+
+// Leaves the filters alone: a new one would close a list the reader has open.
+function redrawDocsTable() {
+  const next = document.createElement('div');
+  next.innerHTML = renderIndex();
+  for (const part of ['.docs-table', '.filterbar .count']) $(part).replaceWith($(part, next));
+  wireDocsTable();
+  _lastSig = sigIndex();
+}
+
+// A redraw replaces every element: the focus goes to the new one in the same place.
+function keepFocus() {
+  const el = document.activeElement;
+  const attr = ['id', 'data-sort', 'data-tag', 'href', 'title'].find((name) => el?.hasAttribute(name));
+  if (!attr) return () => {};
+  const having = (name, value) => `[${name}=${JSON.stringify(value)}]`;
+  const row = el.closest('tr[data-slug]');
+  const same = (row ? having('data-slug', row.dataset.slug) + ' ' : '') + el.localName +
+    (el.classList.length ? '.' + el.classList[0] : '') + having(attr, el.getAttribute(attr));
+  const caret = el.id === 'f-q' ? [el.selectionStart, el.selectionEnd, el.selectionDirection] : null;
+  return () => {
+    $(same)?.focus({ preventScroll: true });
+    if (caret) $(same)?.setSelectionRange(...caret);
+  };
 }
 
 function renderDocViewer(slug, requestedVersion) {
@@ -302,7 +321,7 @@ function renderDocViewer(slug, requestedVersion) {
         </div>
       </div>
       <div class="artifact-frame">
-        <iframe id="artifact" sandbox="allow-scripts allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation" allow="clipboard-write" src="/d/${esc(apiSlug(slug))}/v${v.version}"></iframe>
+        <iframe id="artifact" title="${esc(doc.title)}" sandbox="allow-scripts allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation" allow="clipboard-write" src="/d/${esc(apiSlug(slug))}/v${v.version}"></iframe>
       </div>
     </div>
   `;
@@ -530,14 +549,12 @@ async function render() {
     failed = true;
   }
   if (mine !== _renders) return;   // the reader went on while this one loaded
-  const active = document.activeElement;
-  const searchSelection = active?.id === 'f-q'
-    ? [active.selectionStart, active.selectionEnd, active.selectionDirection] : null;
-  const sortWasFocused = active?.matches('button[data-sort]') ? active.dataset.sort : null;
+  const restoreFocus = keepFocus();
   root.innerHTML = html;
+  restoreFocus();
   showSignIn();
   switch (route.name) {
-    case 'index':    wireIndex(searchSelection, sortWasFocused); break;
+    case 'index':    wireIndex(); break;
     case 'versions': wireVersions(); break;
     case 'viewer':   wireDocViewer(route.slug); break;
   }
@@ -565,8 +582,8 @@ function indexFilterFocused() {
 function maybeRerender() {
   const route = parseRoute();                   // the reader may have moved on during the tick
   if (currentSig(route) === _lastSig) return;   // signature gate: nothing changed
-  if (route.name === 'index' && indexFilterFocused()) return; // defer mid-filter
-  render();                                     // render() re-stamps _lastSig
+  if (route.name === 'index' && indexFilterFocused()) redrawDocsTable();
+  else render();                                // both stamp _lastSig again
 }
 
 async function pollTick() {

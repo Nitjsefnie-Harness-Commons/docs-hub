@@ -248,15 +248,15 @@ def _apt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Apt:
     return configure
 
 
-def test_packages_resolve_todays_image_to_the_arguments_the_step_had(run: Run, apt: Apt) -> None:
-    apt()
-    assert run("packages") == (0, "valgrind=1:3.24.0-3 libc6-dbg=2.41-12+deb13u5\n", "")
-
-
-def test_packages_follow_a_different_image_and_read_each_candidate_under_its_own_header(
-        run: Run, apt: Apt) -> None:
-    apt(libc6="2.42-1", valgrind="1:3.25.0-1", libc6_dbg="2.42-1", reverse=True)
-    assert run("packages") == (0, "valgrind=1:3.25.0-1 libc6-dbg=2.42-1\n", "")
+@pytest.mark.parametrize("given, pins", [
+    ({}, "valgrind=1:3.24.0-3 libc6-dbg=2.41-12+deb13u5\n"),
+    ({"libc6": "2.42-1", "valgrind": "1:3.25.0-1", "libc6_dbg": "2.42-1", "reverse": True},
+     "valgrind=1:3.25.0-1 libc6-dbg=2.42-1\n"),
+])
+def test_packages_read_each_candidate_under_its_own_header(
+        run: Run, apt: Apt, given: dict[str, object], pins: str) -> None:
+    apt(**given)
+    assert run("packages") == (0, pins, "")
 
 
 @pytest.mark.parametrize("given, complaint", [
