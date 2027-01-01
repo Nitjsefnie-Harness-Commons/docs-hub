@@ -284,6 +284,19 @@ def test_api_list_serialises_expires_at():
     assert datetime.fromisoformat(by["exp/soon"]) > datetime.now(timezone.utc)
 
 
+def test_list_and_versions_answer_304_until_something_changes():
+    c = _client()
+    _publish(c, "etag/doc")
+    for path in ("/api/list", "/api/versions/etag/doc"):
+        first = c.get(path, headers=KEY)
+        seen = {**KEY, "If-None-Match": first.headers["etag"]}
+        again = c.get(path, headers=seen)
+        assert (again.status_code, again.content) == (304, b"")
+        _publish(c, "etag/doc")
+        changed = c.get(path, headers=seen)
+        assert changed.status_code == 200 and changed.json() != first.json()
+
+
 def _backdate(slug):
     with db.docs_conn() as c:
         c.execute("UPDATE docs SET expires_at = now() - interval '1 second' "
@@ -331,11 +344,7 @@ def test_expired_publish_removal_failure_returns_500(monkeypatch, caplog):
 
 def test_publish_with_ttl_returns_expires_at():
     c = _client()
-    r = c.post("/api/publish",
-               data={"slug": "ttl/one", "title": "T", "from": "analyst",
-                     "ttl": "2h"},
-               files={"file": ("d.html", b"<h1>x</h1>", "text/html")},
-               headers=KEY)
+    r = _publish(c, "ttl/one", ttl="2h")
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["ok"] is True
@@ -354,22 +363,14 @@ def test_publish_without_ttl_reports_null_expiry():
     listed = c.get("/api/list", headers=KEY).json()["docs"]
     assert next(x for x in listed if x["slug"] == "ttl/none")["expires_at"] is None
     # A whitespace-only ttl means "no ttl", not a parse error.
-    blank = c.post("/api/publish",
-                   data={"slug": "ttl/blank", "title": "T", "from": "analyst",
-                         "ttl": "  "},
-                   files={"file": ("d.html", b"<h1>x</h1>", "text/html")},
-                   headers=KEY)
+    blank = _publish(c, "ttl/blank", ttl="  ")
     assert blank.status_code == 200, blank.text
     assert blank.json()["expires_at"] is None
 
 
 def test_publish_rejects_a_bad_ttl():
     c = _client()
-    r = c.post("/api/publish",
-               data={"slug": "ttl/bad", "title": "T", "from": "analyst",
-                     "ttl": "soon"},
-               files={"file": ("d.html", b"<h1>x</h1>", "text/html")},
-               headers=KEY)
+    r = _publish(c, "ttl/bad", ttl="soon")
     assert r.status_code == 400
     assert r.json()["error"].startswith("invalid ttl")
     assert c.get("/api/doc/ttl/bad", headers=KEY).status_code == 404
@@ -377,9 +378,7 @@ def test_publish_rejects_a_bad_ttl():
 
 def test_expired_doc_is_404_everywhere():
     c = _client()
-    c.post("/api/publish",
-           data={"slug": "ttl/exp", "title": "T", "from": "analyst", "ttl": "1h"},
-           files={"file": ("d.html", b"<h1>x</h1>", "text/html")}, headers=KEY)
+    _publish(c, "ttl/exp", ttl="1h")
     _backdate("ttl/exp")
     assert c.get("/api/doc/ttl/exp", headers=KEY).status_code == 404
     assert c.get("/d/ttl/exp", headers=KEY).status_code == 404
@@ -423,11 +422,7 @@ def test_markdown_api_with_human_cookie_keeps_raw_non_html_response():
 
 def test_explicit_format_overrides_filename():
     c = _client()
-    r = c.post("/api/publish",
-               data={"slug": "md/explicit", "title": "E", "from": "analyst",
-                     "format": "markdown"},
-               files={"file": ("d.html", b"# md in html name\n", "text/html")},
-               headers=KEY)
+    r = _publish(c, "md/explicit", body=b"# md in html name\n", format="markdown")
     assert r.status_code == 200, r.text
     assert r.json()["format"] == "markdown"
 
