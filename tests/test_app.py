@@ -1,6 +1,7 @@
 import errno
 import logging
 import os
+import re
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -241,11 +242,9 @@ def test_index_stamps_asset_mtime():
     c.cookies.set("session", session.make_session_token(1))
     r = c.get("/")
     assert r.status_code == 200
-    assert "styles.css?v=" in r.text
-    assert "app.js?v=" in r.text
-    assert "format.js?v=" in r.text
-    assert 'href="styles.css"' not in r.text
-    assert 'src="app.js"' not in r.text
+    assets = re.findall(r'(?:href|src)="([^"]+)"', r.text)
+    assert len(assets) > 2
+    assert [a for a in assets if not re.search(r"\?v=\d+$", a)] == []
 
 
 def test_api_tags():
