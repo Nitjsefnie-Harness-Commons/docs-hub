@@ -41,7 +41,8 @@ def _serve(request: Request, slug: str, doc: dict) -> HTMLResponse:
     if request.headers.get("sec-fetch-dest") == "iframe":
         body = bytes(body) + _FRAME_LINKS
     resp = HTMLResponse(body, headers=headers)
-    docs_repo.record_visit(slug, doc["doc_id"], doc["version"])
+    if request.method != "HEAD":
+        docs_repo.record_visit(slug, doc["doc_id"], doc["version"])
     return resp
 
 
@@ -53,6 +54,7 @@ class _Int10Convertor(IntegerConvertor):
 register_url_convertor("int10", _Int10Convertor())
 
 
+@router.head("/d/{slug:path}/v{version:int10}")
 @router.get("/d/{slug:path}/v{version:int10}")
 async def render_version(request: Request, slug: str, version: int) -> Response:
     doc = await run_db(docs_repo.get_version, slug, version)
@@ -61,6 +63,7 @@ async def render_version(request: Request, slug: str, version: int) -> Response:
     return await run_db(_serve, request, slug, doc)
 
 
+@router.head("/d/{slug:path}")
 @router.get("/d/{slug:path}")
 async def render_latest(request: Request, slug: str) -> Response:
     doc = await run_db(docs_repo.get_latest, slug)

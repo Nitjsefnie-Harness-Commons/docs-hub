@@ -25,7 +25,9 @@ change and its client still agree.
   tags, project, and an author handle. Each publish becomes a new
   version; old versions remain accessible. A new version published
   without tags or a project keeps the document's own; the `clear` field
-  (`tags`, `project` or both) removes them.
+  (`tags`, `project` or both) removes them. A slug that ends in
+  `/v<number>` or `/versions` is refused, since that is the address of a
+  version.
 - Humans log in with a user ID and password, then browse, search by
   project / agent / tag, and read documents in an iframe.
 - `GET /api/tags` returns every tag in use with its count (most-used

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import stat
 from typing import LiteralString
 
@@ -15,6 +16,9 @@ _log = logging.getLogger(__name__)
 
 # `markdown` is rendered at serve time (backend/render.py); both are stored verbatim.
 FORMATS = ("html", "markdown")
+
+# Both name a version of the slug before them.
+_VERSION_SLUG = re.compile(r".+/(v[0-9]{1,10}|versions)")
 
 # NULL expires_at means permanent. Every query that returns or mutates a doc
 # applies this, so an expired doc is gone before the reaper runs.
@@ -69,6 +73,9 @@ def publish(slug: str, title: str, tags: list[str] | None, project: str | None,
     # document has; [] and "" clear them.
     if not storage.is_valid_slug(slug):
         raise ValueError(f"invalid slug: {slug!r}")
+    if _VERSION_SLUG.fullmatch(slug):
+        raise ValueError(f"invalid slug: {slug!r} is the address of a version; "
+                         "end it with something other than v<number> or versions")
     if fmt not in FORMATS:
         raise ValueError(f"invalid format: {fmt!r}")
     with db.docs_conn() as c:
@@ -160,7 +167,16 @@ def get_version(slug: str, version: int) -> dict | None:
     path = os.path.realpath(meta["file_path"])
     if not path.startswith(root + os.sep):
         raise ValueError(f"path escapes store: {path!r}")
-    meta["html"] = storage.read_blob(path)
+    try:
+        meta["html"] = storage.read_blob(path)
+    except FileNotFoundError:
+        # A delete holds the row until it commits.
+        with db.docs_conn() as c:
+            row = c.execute("SELECT 1 FROM docs WHERE id=%s FOR KEY SHARE SKIP LOCKED",
+                            (meta["doc_id"],)).fetchone()
+        if row is None:
+            return None
+        raise
     return meta
 
 
