@@ -88,7 +88,7 @@ pip install ./docs_hub_cli-*.whl
 |------|------|
 | `backend/` | FastAPI app — `db`, `schema`, `storage`, `auth`, `session`, `docs_repo`, `login`, `api`, `views`, `app` |
 | `docs_hub_cli/` | client CLI — the `docs-hub-cli` wheel |
-| `public/` | SPA (`index.html`, `app.js`, `format.js`, `styles.css`) served at `/` |
+| `public/` | SPA (`index.html`, `app.js`, `api.js`, `format.js`, `styles.css`) served at `/` |
 | `store/` | HTML blobs on disk, one file per version (git-ignored runtime data) |
 | `tests/` | pytest suite, plus `app_js.test.mjs` for `public/app.js` |
 | `deploy/` | systemd unit + nginx vhost template |

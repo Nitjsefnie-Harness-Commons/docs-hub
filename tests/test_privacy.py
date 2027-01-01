@@ -224,7 +224,7 @@ def test_privacy_subpaths_stay_gated_even_when_configured(tmp_path, monkeypatch)
     for path in ("/privacy/", "/privacy/x"):
         r = anon.get(path, follow_redirects=False)
         assert r.status_code == 302
-        assert r.headers["location"] == "/login"
+        assert r.headers["location"].split("?")[0] == "/login"
 
 
 def test_version_route_stays_gated_while_the_notice_is_configured(tmp_path, monkeypatch):
@@ -234,7 +234,7 @@ def test_version_route_stays_gated_while_the_notice_is_configured(tmp_path, monk
     assert _set_public(c, "pub/gatever", True, KEY).status_code == 200
     r = _client().get("/d/pub/gatever/v1", follow_redirects=False)
     assert r.status_code == 302
-    assert r.headers["location"] == "/login"
+    assert r.headers["location"].split("?")[0] == "/login"
 
 
 def test_private_docs_and_the_toggle_stay_protected_while_configured(tmp_path, monkeypatch):
@@ -245,4 +245,4 @@ def test_private_docs_and_the_toggle_stay_protected_while_configured(tmp_path, m
     assert anon.post("/api/doc/pub/gate/public", json={"public": True}).status_code == 401
     r = anon.get("/d/pub/gate", follow_redirects=False)
     assert r.status_code == 302
-    assert r.headers["location"] == "/login"
+    assert r.headers["location"].split("?")[0] == "/login"

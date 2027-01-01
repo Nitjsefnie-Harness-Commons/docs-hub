@@ -100,7 +100,7 @@ def test_opaque_origin_artifact_cannot_make_victim_public():
     assert "access-control-allow-origin" not in r.headers
     r = anon.get("/d/priv/victim", follow_redirects=False)
     assert r.status_code == 302
-    assert r.headers["location"] == "/login"
+    assert r.headers["location"].split("?")[0] == "/login"
 
 
 def test_toggle_unknown_slug_404():
@@ -156,7 +156,7 @@ def test_anonymous_oversized_version_tail_stays_gated():
     assert _set_public(c, "cap/pub", True).status_code == 200
     r = _client().get(f"/d/cap/pub/v{'9' * 4301}", follow_redirects=False)
     assert r.status_code == 302
-    assert r.headers["location"] == "/login"
+    assert r.headers["location"].split("?")[0] == "/login"
 
 
 def test_public_v_digit_slug_past_the_cap_stays_gated():
@@ -167,7 +167,7 @@ def test_public_v_digit_slug_past_the_cap_stays_gated():
     assert _set_public(c, slug, True).status_code == 200
     r = _client().get(f"/d/{slug}", follow_redirects=False)
     assert r.status_code == 302
-    assert r.headers["location"] == "/login"
+    assert r.headers["location"].split("?")[0] == "/login"
 
 
 def test_keyed_eleven_digit_tail_renders_its_own_slug_latest():
@@ -189,7 +189,7 @@ def test_private_v_tail_slug_still_gated_anonymously():
     anon = _client()
     r = anon.get("/d/a/vx", follow_redirects=False)
     assert r.status_code == 302
-    assert r.headers["location"] == "/login"
+    assert r.headers["location"].split("?")[0] == "/login"
 
 
 def test_anonymous_api_doc_path_still_gated():
@@ -228,7 +228,7 @@ def test_expired_public_doc_is_not_served_anonymously():
         conn.commit()
     r = _client().get("/d/pub/ttl", follow_redirects=False)
     assert r.status_code == 302
-    assert r.headers["location"] == "/login"
+    assert r.headers["location"].split("?")[0] == "/login"
 
 
 def test_anonymous_read_of_a_public_doc_counts():

@@ -4,7 +4,7 @@ from __future__ import annotations
 import time
 from threading import Lock
 
-from fastapi import APIRouter, Form, Request
+from fastapi import APIRouter, Form, Query, Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from backend import auth, db, privacy, session, settings
@@ -62,6 +62,7 @@ _LOGIN_HTML = """<!DOCTYPE html>
  a.priv{{display:block;margin-top:12px;font-size:12px;color:#8aa}}
 </style></head><body>
 <form method="post" action="/login">
+ <input type="hidden" name="next" value="{next}">
  <h1>docs.nitjsefni.eu</h1>
  <label for="user_id">User ID</label>
  <input id="user_id" name="user_id" required inputmode="numeric" pattern="[0-9]+">
@@ -69,41 +70,47 @@ _LOGIN_HTML = """<!DOCTYPE html>
  <input id="password" name="password" type="password" required>
  <button type="submit">Sign in</button>
  <div class="err">{err}</div>
-{privacy}</form></body></html>
+{privacy}</form>
+<script>
+ // Only the browser sees a #/d/... address; the redirect here kept it.
+ if (location.hash.startsWith("#/d/")) document.forms[0].next.value = "/" + location.hash;
+</script></body></html>
 """
 
 
-def _login_page(err: str, status_code: int = 200) -> HTMLResponse:
+def _login_page(err: str, next_: str, status_code: int = 200) -> HTMLResponse:
     # The {privacy} slot fills only when the operator configured the notice.
     return HTMLResponse(
-        _LOGIN_HTML.format(err=err, privacy=privacy.link("priv")),
+        _LOGIN_HTML.format(err=err, privacy=privacy.link("priv"),
+                           next=session.safe_next(next_)),
         status_code=status_code)
 
 
 @router.get("/login")
-def login_page() -> HTMLResponse:
-    return _login_page("")
+def login_page(next_: str = Query("", alias="next")) -> HTMLResponse:
+    return _login_page("", next_)
 
 
 @router.post("/login")
 async def login_post(request: Request, user_id: str = Form(""),
-                     password: str = Form("")) -> Response:
+                     password: str = Form(""),
+                     next_: str = Form("", alias="next")) -> Response:
     ip = request.client.host if request.client else "unknown"
     if _rate_limited(ip):
-        return _login_page("Too many attempts.", status_code=429)
+        return _login_page("Too many attempts.", next_, status_code=429)
     try:
         uid = int(user_id.strip())
     except ValueError:
         uid = 0
     if uid <= 0 or not await run_db(_verify_credentials, uid, password):
         _record_failure(ip)
-        return _login_page("Invalid credentials.", status_code=401)
+        return _login_page("Invalid credentials.", next_, status_code=401)
     token = session.make_session_token(uid)
-    resp = RedirectResponse("/", status_code=303)
+    resp = RedirectResponse(session.safe_next(next_), status_code=303)
     resp.set_cookie(
         session.SESSION_COOKIE_NAME, token, httponly=True,
         secure=settings.setting("COOKIE_SECURE", "1") == "1",
-        samesite="strict", max_age=session.SESSION_COOKIE_MAX_AGE, path="/",
+        samesite="lax", max_age=session.SESSION_COOKIE_MAX_AGE, path="/",
     )
     return resp
 

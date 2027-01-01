@@ -76,9 +76,17 @@ def test_a_measurement_that_is_not_an_object_is_refused(
         policy.load_measurement(path)
 
 
-def test_budget_refuses_an_unknown_field(policy: ModuleType) -> None:
-    with pytest.raises(policy.BudgetError, match="unknown budget field"):
-        policy.validate(_budget(extra=1))
+@pytest.mark.parametrize("fields, match", [
+    ({"extra": 1}, "unknown budget field"),
+    *(({"workloads": {"service.publish": count}}, "service.publish")
+      for count in ("900", 900.0, True, 0, -1)),
+    *(({"tolerance_pct": float(literal)}, "tolerance_pct") for literal in ("inf", "nan", "-inf")),
+    ({"counter": "wall-clock"}, "counter"),
+    ({"toolchain": {**TOOLCHAIN, "compiler": "gcc 13"}}, "compiler"),
+])
+def test_budget_refuses_a_bad_field(policy: ModuleType, fields: dict, match: str) -> None:
+    with pytest.raises(policy.BudgetError, match=match):
+        policy.validate(_budget(**fields))
 
 
 @pytest.mark.parametrize("field", ["schema_version", "counter", "tolerance_pct",
@@ -90,36 +98,6 @@ def test_budget_refuses_a_missing_field(policy: ModuleType, field: str) -> None:
         policy.validate(document)
 
 
-@pytest.mark.parametrize("count", ["900", 900.0, True])
-def test_budget_refuses_a_non_integer_count(policy: ModuleType, count: object) -> None:
-    with pytest.raises(policy.BudgetError, match="service.publish"):
-        policy.validate(_budget({"service.publish": count}))
-
-
-@pytest.mark.parametrize("count", [0, -1])
-def test_budget_refuses_a_non_positive_count(policy: ModuleType, count: int) -> None:
-    with pytest.raises(policy.BudgetError, match="service.publish"):
-        policy.validate(_budget({"service.publish": count}))
-
-
-def test_budget_refuses_a_tolerance_that_is_not_a_finite_number(policy: ModuleType) -> None:
-    for literal in ("Infinity", "NaN", "-Infinity"):
-        with pytest.raises(policy.BudgetError, match="tolerance_pct"):
-            policy.validate(json.loads(
-                json.dumps(_budget()).replace('"tolerance_pct": 30',
-                                              f'"tolerance_pct": {literal}')))
-
-
-def test_budget_refuses_an_unknown_counter(policy: ModuleType) -> None:
-    with pytest.raises(policy.BudgetError, match="counter"):
-        policy.validate(_budget(counter="wall-clock"))
-
-
-def test_budget_refuses_an_unknown_toolchain_field(policy: ModuleType) -> None:
-    with pytest.raises(policy.BudgetError, match="compiler"):
-        policy.validate(_budget(toolchain={**TOOLCHAIN, "compiler": "gcc 13"}))
-
-
 def test_check_passes_a_count_within_tolerance(policy: ModuleType) -> None:
     result = policy.check(_budget(), _measurement({"service.publish": 1299, "service.list": 2000}))
     assert result["failed"] is False
@@ -128,31 +106,19 @@ def test_check_passes_a_count_within_tolerance(policy: ModuleType) -> None:
     assert rows["service.publish"]["delta"] == 299
 
 
-@pytest.mark.parametrize("count,verdict", [(1299, "ok"), (1300, "ok"),
-                                           (1301, "FAIL")])
-def test_check_bounds_at_budget_plus_tolerance(policy: ModuleType, count: int,
-                                               verdict: str) -> None:
-    result = policy.check(_budget({"service.publish": 1000,
-                                   "service.list": 2000}),
-                          _measurement({"service.publish": count,
-                                        "service.list": 2000}))
-    assert _rows(result)["service.publish"] == verdict
-    assert result["failed"] is (verdict == "FAIL")
-
-
-def test_check_fails_a_declared_workload_missing_from_the_measurement(policy: ModuleType) -> None:
-    result = policy.check(_budget(), _measurement({"service.list": 2000}))
-    assert _rows(result)["service.publish"] == "missing"
-    assert result["failed"] is True
-
-
-def test_check_fails_a_measured_workload_absent_from_the_budget(policy: ModuleType) -> None:
-    result = policy.check(_budget(),
-                          _measurement({"service.publish": 500,
-                                        "service.list": 2000,
-                                        "cli.text": 700}))
-    assert _rows(result)["cli.text"] == "unknown"
-    assert result["failed"] is True
+@pytest.mark.parametrize("counts, chain, name, verdict, failed", [
+    ({"service.publish": 1300, "service.list": 2000}, {}, "service.publish", "ok", False),
+    ({"service.publish": 1301, "service.list": 2000}, {}, "service.publish", "FAIL", True),
+    ({"service.list": 2000}, {}, "service.publish", "missing", True),
+    ({"service.publish": 5, "service.list": 2000, "cli.text": 7}, {}, "cli.text", "unknown", True),
+    ({"service.publish": 900000, "service.list": 2000}, {"image": None},
+     "service.publish", "not compared", False),
+])
+def test_check_judges_each_workload(policy: ModuleType, counts: dict, chain: dict, name: str,
+                                    verdict: str, failed: bool) -> None:
+    result = policy.check(_budget(), _measurement(counts, {**TOOLCHAIN, **chain}))
+    assert _rows(result)[name] == verdict
+    assert result["failed"] is failed
 
 
 def test_check_on_a_toolchain_mismatch_compares_nothing(policy: ModuleType) -> None:
@@ -163,14 +129,6 @@ def test_check_on_a_toolchain_mismatch_compares_nothing(policy: ModuleType) -> N
     assert result["failed"] is False
     assert result["toolchain_diff"] == {"valgrind": ("valgrind-3.24.0", "valgrind-3.22.0")}
     assert set(_rows(result).values()) == {"not compared"}
-
-
-def test_a_null_toolchain_field_differs(policy: ModuleType) -> None:
-    measured = {**TOOLCHAIN, "image": None}
-    result = policy.check(_budget(), _measurement(
-        {"service.publish": 900000, "service.list": 2000}, measured))
-    assert set(_rows(result).values()) == {"not compared"}
-    assert result["failed"] is False
 
 
 def test_check_reports_a_malformed_budget_with_exit_one(
@@ -225,52 +183,24 @@ def test_check_renders_the_wall_time_table(speed: ModuleType, tmp_path: Path,
     assert "| service.publish | 0.500 |" in summary_text
 
 
-def test_tighten_lowers_only_the_workloads_that_fell(policy: ModuleType) -> None:
-    result = policy.tighten(_budget(), _measurement({"service.publish": 800, "service.list": 2500}))
-    assert result == {"service.publish": 800, "service.list": 2000}
-
-
-# tolerance_pct 30 puts the margin at 15%: 850 sits on it for a 1000 budget.
-@pytest.mark.parametrize("count, expected", [
-    (850, None), (849, {"service.publish": 849, "service.list": 2000})])
+# The budget is 1000 and 2000. tolerance_pct 30 puts the margin at 15%, so 850 sits on it.
+@pytest.mark.parametrize("counts, tolerance, chain, expected", [
+    ((800, 2500), 30, TOOLCHAIN, (800, 2000)),
+    ((850, 2000), 30, TOOLCHAIN, None),
+    ((849, 1800), 30, TOOLCHAIN, (849, 2000)),
+    ((999, 2000), 0, TOOLCHAIN, (999, 2000)),
+    ((1100, 1600), 30, TOOLCHAIN, (1000, 1600)),
+    ((1000, 2000), 30, TOOLCHAIN, None),
+    ((800, 2000), 30, MEASURED_CHAIN, None),
+    ((1400, 900), 30, TOOLCHAIN, None),
+], ids=["one-fell", "on-the-margin", "past-and-inside-the-margin", "zero-tolerance",
+        "never-raises", "nothing-fell", "toolchain-mismatch", "after-a-failure"])
 def test_tighten_lowers_only_a_drop_past_half_the_tolerance(
-        policy: ModuleType, count: int, expected: dict | None) -> None:
-    assert policy.tighten(_budget(), _measurement(
-        {"service.publish": count, "service.list": 2000})) == expected
-
-
-def test_tighten_keeps_a_drop_inside_the_margin_beside_one_past_it(policy: ModuleType) -> None:
-    result = policy.tighten(_budget(), _measurement({"service.publish": 849, "service.list": 1800}))
-    assert result == {"service.publish": 849, "service.list": 2000}
-
-
-def test_tighten_follows_every_drop_at_zero_tolerance(policy: ModuleType) -> None:
-    result = policy.tighten(_budget(tolerance_pct=0), _measurement(
-        {"service.publish": 999, "service.list": 2000}))
-    assert result == {"service.publish": 999, "service.list": 2000}
-
-
-def test_tighten_never_raises(policy: ModuleType) -> None:
-    # Over budget but within tolerance: publish stays at 1000 while list follows down.
-    result = policy.tighten(_budget(), _measurement({"service.publish": 1100,
-                                                     "service.list": 1600}))
-    assert result == {"service.publish": 1000, "service.list": 1600}
-
-
-def test_tighten_writes_nothing_when_nothing_fell(policy: ModuleType) -> None:
-    assert policy.tighten(_budget(), _measurement(
-        {"service.publish": 1000, "service.list": 2000})) is None
-
-
-def test_tighten_is_a_noop_on_a_toolchain_mismatch(policy: ModuleType) -> None:
-    measured = {**TOOLCHAIN, "lock_sha256": "cd" * 32}
-    assert policy.tighten(_budget(), _measurement(
-        {"service.publish": 800, "service.list": 2000}, measured)) is None
-
-
-def test_tighten_is_a_noop_after_a_failure(policy: ModuleType) -> None:
-    assert policy.tighten(_budget(), _measurement(
-        {"service.publish": 1400, "service.list": 900})) is None
+        policy: ModuleType, counts: tuple, tolerance: int, chain: dict, expected: tuple) -> None:
+    names = ("service.publish", "service.list")
+    result = policy.tighten(_budget(tolerance_pct=tolerance),
+                            _measurement(dict(zip(names, counts)), chain))
+    assert result == (expected and dict(zip(names, expected)))
 
 
 def test_tighten_writes_the_budget_only_when_something_fell(
