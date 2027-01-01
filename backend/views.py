@@ -25,7 +25,7 @@ async def index() -> HTMLResponse:
     """The SPA shell, with each asset reference stamped with the file's
     mtime (`styles.css?v=<mtime>`) so a redeploy busts the CDN edge cache."""
     html = (_PUBLIC_DIR / "index.html").read_text()
-    for asset in ("styles.css", "format.js", "api.js", "app.js"):
+    for asset in ("styles.css", "format.js", "api.js", "filter.js", "app.js"):
         mtime = int((_PUBLIC_DIR / asset).stat().st_mtime)
         html = html.replace(f'"{asset}"', f'"{asset}?v={mtime}"')
     return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
