@@ -503,7 +503,8 @@
       "tests/test_apt_workflow.py": [
         0.5,
         2.77,
-        0.62
+        0.62,
+        2.22
       ],
       "tests/test_auth.py": [
         0.23
@@ -512,10 +513,12 @@
         7.6,
         12.17,
         7.37,
-        12.35
+        12.35,
+        13.54
       ],
       "tests/test_bounded_apt_lifecycle.py": [
-        9.54
+        9.54,
+        12.72
       ],
       "tests/test_budget_raise.py": [
         7.01,
@@ -523,7 +526,8 @@
         12.79,
         6.69,
         10.45,
-        6.62
+        6.62,
+        16.18
       ],
       "tests/test_budget_raise_chains.py": [
         27.18,
@@ -532,7 +536,8 @@
         36.29,
         22.59,
         38.29,
-        23.44
+        23.44,
+        54.3
       ],
       "tests/test_budget_raise_matrix.py": [
         7.9,
@@ -588,7 +593,6 @@
         4.36
       ],
       "tests/test_cli.py": [
-        4.06,
         5.09,
         5.28,
         3.23,
@@ -597,7 +601,8 @@
         9.85,
         7.23,
         9.24,
-        7.54
+        7.54,
+        8.15
       ],
       "tests/test_cli_delete.py": [
         0.07
@@ -655,7 +660,8 @@
         6.94,
         2.64,
         4.9,
-        2.73
+        2.73,
+        4.62
       ],
       "tests/test_render.py": [
         0.11
@@ -695,7 +701,8 @@
       ],
       "tests/test_speed_gate.py": [
         0.88,
-        1.98
+        1.98,
+        2.48
       ],
       "tests/test_speed_image.py": [
         0.17
@@ -729,7 +736,8 @@
         4.64,
         7.46,
         4.81,
-        7.32
+        7.32,
+        8.42
       ],
       "tests/test_speed_tree.py": [
         4.78,
@@ -777,7 +785,8 @@
       "tests/app_js.test.mjs": [
         0.26,
         1.29,
-        2.91
+        2.91,
+        3.33
       ],
       "tests/test_accessibility.py": [
         0.36
@@ -807,13 +816,15 @@
         10.41,
         6.61,
         10.14,
-        6.6
+        6.6,
+        10.05
       ],
       "tests/test_budget_raise_chains.py": [
         24.51,
         34.48,
         36.88,
-        23.52
+        23.52,
+        37.3
       ],
       "tests/test_budget_raise_matrix.py": [
         6.98,
@@ -828,7 +839,8 @@
         11.45,
         13.36,
         11.4,
-        7.03
+        7.03,
+        12.95
       ],
       "tests/test_budget_raise_rebaseline.py": [
         18.59,
@@ -850,7 +862,6 @@
         2.56
       ],
       "tests/test_cli.py": [
-        2.93,
         4.34,
         5.44,
         5.76,
@@ -859,7 +870,8 @@
         9.95,
         9.86,
         7.94,
-        9.75
+        9.75,
+        8.59
       ],
       "tests/test_cli_delete.py": [
         0.06
