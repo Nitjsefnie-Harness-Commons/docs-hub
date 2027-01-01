@@ -281,7 +281,6 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 0; }
   font-size: 11px;
 }
 .docs-table td.ver .hist:hover { color: var(--text); }
-.docs-table td.tags { white-space: nowrap; }
 .tag, .ttl, .fmt {
   display: inline-block;
   white-space: nowrap;
@@ -532,97 +531,6 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 0; }
   background: #fff;
 }
 
-/* ── Login ── */
-.login-shell {
-  min-height: 100vh;
-  display: grid;
-  place-items: center;
-  background: var(--bg);
-  padding: 24px;
-}
-.login-card {
-  width: 100%;
-  max-width: 380px;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 28px 28px 22px;
-  box-shadow: 0 1px 0 var(--border), 0 24px 60px rgba(0,0,0,0.35);
-}
-.login-card .brandline {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  font-size: 16px;
-  font-weight: 600;
-  margin-bottom: 2px;
-}
-.login-card .brandline .prompt { color: var(--accent); }
-.login-card .brandline .cursor {
-  display: inline-block; width:7px; height:14px; background: var(--accent);
-  margin-left:2px; vertical-align:-2px; animation: blink 1.1s steps(1) infinite;
-}
-.login-card .why {
-  color: var(--text-dim);
-  font-size: 11.5px;
-  margin: 0 0 22px;
-  letter-spacing: 0.01em;
-}
-.login-card label {
-  display: block;
-  font-size: 10.5px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-faint);
-  margin: 14px 0 6px;
-}
-.login-card input {
-  width: 100%;
-  background: var(--bg);
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 9px 12px;
-  font-family: var(--font);
-  font-size: 13px;
-  outline: 0;
-}
-.login-card input:focus {
-  border-color: var(--accent-line);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-}
-.login-card .submit {
-  margin-top: 22px;
-  width: 100%;
-  background: var(--accent);
-  color: #14110a;
-  border: 0;
-  border-radius: 6px;
-  padding: 11px;
-  font-weight: 600;
-  font-family: var(--font);
-  font-size: 13px;
-  cursor: pointer;
-  letter-spacing: 0.02em;
-}
-.login-card .submit:hover { filter: brightness(1.06); }
-.login-card .err {
-  color: var(--danger);
-  font-size: 11.5px;
-  min-height: 14px;
-  margin-top: 10px;
-}
-.login-card .foot {
-  margin-top: 18px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
-  color: var(--text-faint);
-  font-size: 10.5px;
-  letter-spacing: 0.02em;
-  display: flex;
-  justify-content: space-between;
-}
-
 /* ── 404 ── */
 .notfound {
   min-height: calc(100vh - 53px);
@@ -661,3 +569,42 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 0; }
   border-bottom: 1px solid var(--accent-line);
 }
 .signed-out a { margin-left: 8px; font-weight: 600; }
+
+/* ── Narrow screens ── */
+@media (max-width: 1000px) {
+  .topbar { flex-wrap: wrap; gap: 4px 14px; padding: 10px 14px; }
+  .topbar .crumbs { order: 1; flex: 1 0 100%; }
+  .topbar .meta { margin-left: auto; }
+  .main { padding: 14px 14px 40px; }
+  .slug, .notfound .path, .version-head .sub { overflow-wrap: anywhere; }
+
+  .filterbar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .filterbar .field:first-child { grid-column: 1 / -1; }
+  .filterbar .field input, .filterbar .field select { font-size: 16px; } /* iOS zooms in on less */
+
+  /* Each document is a block of lines, under a row of sort buttons. */
+  .docs-table, .docs-table thead, .docs-table tbody { display: block; }
+  .docs-table tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
+  .docs-table thead tr { gap: 0; background: var(--elev); border-bottom: 1px solid var(--border); }
+  .docs-table thead th { border: 0; }
+  .docs-table tbody tr { padding: var(--row-pad-y) var(--row-pad-x); border-bottom: 1px solid var(--border); }
+  .docs-table tbody tr:last-child { border-bottom: 0; }
+  .docs-table tbody tr:hover { background: var(--elev); }
+  .docs-table tbody td { padding: 0; border: 0; }
+  .docs-table tbody td:empty { display: none; }
+  .docs-table td.title-cell, .docs-table tr.empty td { flex: 1 0 100%; min-width: 0; }
+  .docs-table td.upd .abs, .docs-table td.visits .last { display: inline; margin-left: 4px; }
+  .docs-table td.visits .count::after { content: " visits"; }
+
+  .version-row { grid-template-columns: 64px 1fr auto; gap: 4px 12px; }
+  .version-row .vtag { grid-row: span 2; }
+  .version-row .when { grid-area: 2 / 2; }
+  .version-row .size { grid-area: 1 / 3; }
+  .version-row > .sha { display: none; } /* the row shows more of it under the author */
+  .version-row .actions { grid-area: 2 / 3; }
+
+  .docchrome { grid-template-columns: 1fr; padding: 10px 14px; }
+  .docchrome .title { white-space: normal; overflow-wrap: anywhere; }
+  .docchrome .actions { flex-wrap: wrap; }
+  .artifact-frame { min-height: 70vh; }
+}

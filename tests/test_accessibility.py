@@ -50,3 +50,10 @@ def test_index_sort_buttons_have_an_accent_focus_outline() -> None:
     assert len(rules) == 1, "sort buttons need a visible keyboard focus rule"
     declarations = dict(re.findall(r"([\w-]+):\s*([^;]+);", rules[0]))
     assert declarations.get("outline") == "2px solid var(--accent)"
+
+
+def test_pages_have_a_layout_for_a_phone() -> None:
+    for page in (TestClient(app).get("/login").text, (_PUBLIC / "index.html").read_text("utf-8")):
+        assert '<meta name="viewport" content="width=device-width, initial-scale=1">' in page
+    narrow = _STYLES.partition("@media (max-width")[2]
+    assert all(part in narrow for part in (".docs-table", ".version-row", ".docchrome"))
