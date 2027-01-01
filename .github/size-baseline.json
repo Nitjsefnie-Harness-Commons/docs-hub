@@ -4,8 +4,8 @@
   },
   "schema_version": 1,
   "baseline": {
-    "public/app.js": 683,
-    "public/styles.css": 735,
+    "public/app.js": 654,
+    "public/styles.css": 663,
     "tests/test_cli_unit.py": 813,
     "tests/test_docs_repo.py": 624
   }
