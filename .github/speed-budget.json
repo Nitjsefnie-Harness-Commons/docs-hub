@@ -9,8 +9,8 @@
     "valgrind": "valgrind-3.24.0"
   },
   "workloads": {
-    "cli.text": 14490978717,
-    "cli.transfer": 16068765307,
+    "cli.text": 14055343847,
+    "cli.transfer": 15266696812,
     "service.list": 6926127753,
     "service.publish": 6838851950,
     "service.versions": 6899600126
