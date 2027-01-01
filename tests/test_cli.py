@@ -181,3 +181,16 @@ def test_cli_delete_options_send_exactly_the_endpoint_filter_keys(monkeypatch):
     monkeypatch.setattr(sys, "argv", argv)
     assert cli.main() == 0
     assert len(sent) == 1 and set(sent[0]) == set(_FILTER_KEYS)
+
+
+def test_cli_republish_keeps_tags_and_project_until_told_to_clear_them(tmp_path, cli_server):
+    doc = tmp_path / "d.html"
+    doc.write_text("<h1>kept</h1>", encoding="utf-8")
+    publish = ["publish", str(doc), "--slug", "cli/kept", "--title", "Kept", "--from", "analyst"]
+    _run(*publish, "--tags", "spec,draft", "--project", "hub", check=True)
+    _run(*publish, check=True)
+    assert "v2" in _run("list", "--project", "hub").stdout
+    assert "[spec,draft]" in _run("list").stdout
+    _run(*publish, "--tags", "", "--project", "", check=True)
+    assert _run("list", "--project", "hub").stdout == ""
+    assert "[-]" in _run("list", "--untagged").stdout

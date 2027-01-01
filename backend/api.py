@@ -19,10 +19,22 @@ def _require_agent(request: Request) -> JSONResponse | None:
     return None
 
 
+def _given(tags: str, project: str, clear: str) -> tuple[list[str] | None, str | None]:
+    """The tags and project a publish sets; None keeps what the document has."""
+    # A blank field is one the client did not set, so clearing needs its own.
+    cleared = {c.strip() for c in clear.split(",") if c.strip()}
+    if not cleared <= {"tags", "project"}:
+        raise ValueError("clear takes tags and project")
+    tag_list = [t.strip() for t in tags.split(",") if t.strip()]
+    return (tag_list if tags.strip() or "tags" in cleared else None,
+            project if project.strip() else "" if "project" in cleared else None)
+
+
 @router.post("/publish")
 async def publish(request: Request, file: UploadFile,
                   slug: str = Form(...), title: str = Form(...),
                   tags: str = Form(""), project: str = Form(""),
+                  clear: str = Form(""),
                   ttl: str = Form(""), fmt: str = Form("", alias="format"),
                   from_: str = Form(..., alias="from")) -> Response:
     denied = _require_agent(request)
@@ -40,16 +52,11 @@ async def publish(request: Request, file: UploadFile,
     else:
         name = (file.filename or "").lower()
         fmt = "markdown" if name.endswith((".md", ".markdown")) else "html"
-    tag_list = [t.strip() for t in tags.split(",") if t.strip()]
-    ttl_seconds: int | None = None
-    if ttl.strip():
-        try:
-            ttl_seconds = parse_ttl(ttl)
-        except ValueError as e:
-            return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
     try:
+        tag_list, new_project = _given(tags, project, clear)
+        ttl_seconds = parse_ttl(ttl) if ttl.strip() else None
         res = await run_db(
-            docs_repo.publish, slug, title, tag_list, project or None,
+            docs_repo.publish, slug, title, tag_list, new_project,
             from_, html, ttl_seconds, fmt)
     except ValueError as e:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
@@ -130,19 +137,24 @@ async def delete(_request: Request,
     if not filters:
         return JSONResponse({"ok": False, "error": "at least one filter required"},
                             status_code=400)
-    matched = await run_db(docs_repo.find_docs, filters)
+    try:
+        matched = await run_db(docs_repo.find_docs, filters)
+    except ValueError as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
     token = body.get("confirm_token")
     if not token:
         return JSONResponse({
             "ok": True, "preview": True, "count": len(matched),
-            "matched": matched,
-            "confirm_token": session.make_delete_token(filters),
+            "matched": [{**m, "updated_at": m["updated_at"].isoformat()} for m in matched],
+            "confirm_token": session.make_delete_token(filters, matched),
         })
-    if not session.verify_delete_token(str(token), filters):
+    listed = session.confirmed_docs(str(token), filters, matched)
+    if listed is None:
         return JSONResponse(
-            {"ok": False, "error": "confirm token invalid or expired"},
+            {"ok": False, "error": "confirm token invalid or expired, or a listed "
+                                   "document changed since the preview"},
             status_code=409)
-    deleted, failed = await run_db(docs_repo.delete_docs, [m["slug"] for m in matched])
+    deleted, failed = await run_db(docs_repo.delete_docs, [m["slug"] for m in listed])
     if failed:
         return JSONResponse({"ok": False, "error": "failed to remove stored files",
                              "deleted": deleted, "failed": failed}, status_code=500)

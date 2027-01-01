@@ -3,6 +3,7 @@ import logging
 import os
 from datetime import datetime, timedelta, timezone
 
+import pytest
 from fastapi.testclient import TestClient
 from backend.app import app
 from backend import db, docs_repo, session, storage, views
@@ -67,16 +68,43 @@ def test_bad_login_rejected():
     assert r.status_code == 401
 
 
-def _publish(c, slug, project="p", author="analyst", tags="", body=b"<h1>x</h1>"):
+def _publish(c, slug, project="p", author="analyst", tags="", body=b"<h1>x</h1>", **extra):
     return c.post("/api/publish",
                   data={"slug": slug, "title": slug, "tags": tags,
-                        "project": project, "from": author},
+                        "project": project, "from": author, **extra},
                   files={"file": ("d.html", body, "text/html")}, headers=KEY)
+
+
+@pytest.mark.parametrize("extra, tags, project", [
+    ({}, ["reference", "map"], "maps"),
+    ({"tags": "new"}, ["new"], "maps"),
+    ({"project": "other"}, ["reference", "map"], "other"),
+    ({"clear": "tags"}, [], "maps"),
+    ({"clear": "tags, project"}, [], None),
+])
+def test_republish_changes_only_the_tags_and_project_it_names(extra, tags, project):
+    c = _client()
+    _publish(c, "maps/shop", project="maps", tags="reference,map")
+    assert _publish(c, "maps/shop", **{"project": "", "tags": "", **extra}).status_code == 200
+    doc, = docs_repo.list_docs()
+    assert (doc["latest_version"], doc["tags"], doc["project"]) == (2, tags, project)
+
+
+def test_publish_refuses_to_clear_an_unknown_field():
+    assert _publish(_client(), "maps/shop", clear="title").status_code == 400
 
 
 def test_delete_requires_a_filter():
     r = _client().post("/api/delete", json={}, headers=KEY)
     assert r.status_code == 400
+
+
+@pytest.mark.parametrize("field", ["updated_before", "updated_after"])
+@pytest.mark.parametrize("value", ["7d", "2026-02-30", "2026-01-01 Nowhere/Zone"])
+def test_delete_with_an_unreadable_date_is_a_bad_request(field, value):
+    r = _client().post("/api/delete", json={field: value}, headers=KEY)
+    assert r.status_code == 400
+    assert field in r.json()["error"] and "2026-01-31" in r.json()["error"]
 
 
 def test_delete_requires_auth():
@@ -99,6 +127,20 @@ def test_delete_preview_then_confirm():
     assert conf.status_code == 200, conf.text
     assert conf.json() == {"ok": True, "preview": False, "deleted": 2}
     assert docs_repo.get_latest("analyst/d1") is None
+
+
+def test_delete_confirm_leaves_a_document_the_preview_did_not_show():
+    c = _client()
+    _publish(c, "analyst/old", project="analyst")
+    body = {"project": "analyst"}
+    body["confirm_token"] = c.post("/api/delete", json=body, headers=KEY).json()["confirm_token"]
+    _publish(c, "analyst/new", project="analyst")
+    assert c.post("/api/delete", json=body, headers=KEY).json()["deleted"] == 1
+    assert [d["slug"] for d in docs_repo.list_docs()] == ["analyst/new"]
+    body["confirm_token"] = c.post("/api/delete", json={**body, "confirm_token": ""},
+                                   headers=KEY).json()["confirm_token"]
+    _publish(c, "analyst/new", project="analyst")
+    assert c.post("/api/delete", json=body, headers=KEY).status_code == 409
 
 
 def test_delete_reports_partial_failure_and_keeps_row(monkeypatch, caplog):

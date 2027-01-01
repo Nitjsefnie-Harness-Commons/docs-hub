@@ -1,4 +1,8 @@
 import time
+from datetime import datetime, timezone
+
+import pytest
+
 from backend import session
 
 
@@ -25,29 +29,31 @@ def test_garbage_token_rejected():
     assert session.verify_session_token("not.a.token") is None
 
 
+_DOCS = [{"slug": slug, "latest_version": 1, "updated_at": datetime.fromtimestamp(ts, timezone.utc)}
+         for slug, ts in (("a", 1.000002), ("b", 1.000001))]
+
+
 def test_delete_token_filter_order_insensitive():
-    tok = session.make_delete_token({"project": "p", "author": "a"})
-    assert session.verify_delete_token(tok, {"author": "a", "project": "p"}) is True
+    tok = session.make_delete_token({"project": "p", "author": "a"}, _DOCS)
+    assert session.confirmed_docs(tok, {"author": "a", "project": "p"}, _DOCS[::-1]) == _DOCS[::-1]
 
 
-def test_delete_token_rejects_changed_filters():
-    tok = session.make_delete_token({"project": "alpha"})
-    assert session.verify_delete_token(tok, {"project": "beta"}) is False
-
-
-def test_delete_token_rejects_tampered():
-    tok = session.make_delete_token({"project": "p"})
-    bad = tok[:-1] + ("0" if tok[-1] != "0" else "1")
-    assert session.verify_delete_token(bad, {"project": "p"}) is False
-
-
-def test_delete_token_rejects_garbage():
-    assert session.verify_delete_token("not-a-token", {"project": "p"}) is False
+@pytest.mark.parametrize("token, filters, docs", [
+    ("{}", {"project": "beta"}, _DOCS),
+    ("{}", {"project": "p"}, _DOCS[1:]),
+    ("{}", {"project": "p"}, [*_DOCS, {**_DOCS[1], "slug": "c"}]),
+    ("{}", {"project": "p"}, [{**_DOCS[0], "latest_version": 2}, _DOCS[1]]),
+    ("{}0", {"project": "p"}, _DOCS),
+    ("not-a-token", {"project": "p"}, _DOCS),
+])
+def test_delete_token_rejects_what_the_preview_did_not_show(token, filters, docs):
+    tok = session.make_delete_token({"project": "p"}, _DOCS)
+    assert session.confirmed_docs(token.format(tok), filters, docs) is None
 
 
 def test_delete_token_rejects_expired(monkeypatch):
     old = int(time.time()) - session.DELETE_TOKEN_TTL - 10
     monkeypatch.setattr(time, "time", lambda: old)
-    tok = session.make_delete_token({"project": "p"})
+    tok = session.make_delete_token({"project": "p"}, [])
     monkeypatch.undo()
-    assert session.verify_delete_token(tok, {"project": "p"}) is False
+    assert session.confirmed_docs(tok, {"project": "p"}, []) is None

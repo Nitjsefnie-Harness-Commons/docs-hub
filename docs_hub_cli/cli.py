@@ -171,6 +171,11 @@ def cmd_publish(args: argparse.Namespace) -> int:
     fields = {"slug": args.slug, "title": args.title,
               "tags": args.tags or "", "project": args.project or "",
               "from": getattr(args, "from")}
+    # To the server an empty field is one that was not given; clearing one has to be said.
+    clear = [k for k in ("tags", "project")
+             if getattr(args, k) is not None and not getattr(args, k).strip()]
+    if clear:
+        fields["clear"] = ",".join(clear)
     # Sent only when given: an absent field asks for a permanent document, and every publish
     # restates the lifetime. Stripped, because a blank --ttl is the same as none.
     ttl = args.ttl.strip()
@@ -391,8 +396,9 @@ def main() -> int:
     p.add_argument("file")
     p.add_argument("--slug", required=True)
     p.add_argument("--title", required=True)
-    p.add_argument("--tags", default="")
-    p.add_argument("--project", default="")
+    p.add_argument("--tags", help="comma-separated; omit to keep the document's tags, "
+                                  "'' to remove them")
+    p.add_argument("--project", help="omit to keep the document's project, '' to remove it")
     p.add_argument("--from", required=True, dest="from")
     p.add_argument("--ttl", default="",
                    help="lifetime after which the document vanishes, e.g. "
@@ -442,7 +448,8 @@ def main() -> int:
                    help="documents last updated after this timestamp (e.g. 2026-01-31)")
     p.add_argument("--confirm", metavar="TOKEN", default=None,
                    help="delete for real: the token a preview printed, valid for "
-                        f"{_TOKEN_MINUTES} minutes and only with the same filter values")
+                        f"{_TOKEN_MINUTES} minutes and only with the same filter values; "
+                        "documents published since the preview are left")
     p.set_defaults(func=cmd_delete, parser=p)
 
     args = ap.parse_args()
