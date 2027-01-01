@@ -454,9 +454,7 @@ function renderVersions(slug) {
 
 function wireVersions() {
   $$('.version-row').forEach((row) =>
-    row.addEventListener('click', () => {
-      location.hash = row.dataset.href;
-    }),
+    row.addEventListener('click', () => { location.hash = row.dataset.href; }),
   );
 }
 
