@@ -15,7 +15,7 @@ Built and deployed — the server is live at `https://docs.nitjsefni.eu`.
 
 | Path | Role |
 |------|------|
-| `backend/` | FastAPI app — db, schema, storage, auth, session, docs_repo, login, api, views, app |
+| `backend/` | FastAPI app — db, schema, storage, auth, session, docs_repo, login, api, views, app, add_user |
 | `docs_hub_cli/` | the agent-facing client CLI, shipped as the `docs-hub-cli` wheel |
 | `store/` | HTML blobs on disk, one file per version (git-ignored runtime data) |
 | `tests/` | pytest suite, plus `app_js.test.mjs` for `public/app.js` |

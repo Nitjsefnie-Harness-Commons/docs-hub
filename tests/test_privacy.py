@@ -2,6 +2,7 @@
 import os
 import re
 
+import pytest
 from fastapi.testclient import TestClient
 
 from backend import session, storage
@@ -73,28 +74,12 @@ def test_privacy_page_serves_the_operator_markdown(tmp_path, monkeypatch):
     assert "<script>" not in r.text
 
 
-def test_absent_when_env_unset(monkeypatch):
+@pytest.mark.parametrize("value", [None, "", "not-there.md", "empty.md", "."])
+def test_absent_without_a_readable_notice(tmp_path, monkeypatch, value):
+    (tmp_path / "empty.md").touch()
     monkeypatch.delenv(ENV, raising=False)
-    _assert_notice_absent_everywhere()
-
-
-def test_absent_when_env_empty(monkeypatch):
-    monkeypatch.setenv(ENV, "")
-    _assert_notice_absent_everywhere()
-
-
-def test_absent_when_file_missing(tmp_path, monkeypatch):
-    monkeypatch.setenv(ENV, str(tmp_path / "not-there.md"))
-    _assert_notice_absent_everywhere()
-
-
-def test_absent_when_file_empty(tmp_path, monkeypatch):
-    monkeypatch.setenv(ENV, _notice_file(tmp_path, ""))
-    _assert_notice_absent_everywhere()
-
-
-def test_absent_when_path_is_a_directory(tmp_path, monkeypatch):
-    monkeypatch.setenv(ENV, str(tmp_path))
+    if value is not None:
+        monkeypatch.setenv(ENV, value and str(tmp_path / value))
     _assert_notice_absent_everywhere()
 
 
@@ -119,28 +104,20 @@ def test_sign_in_form_links_the_notice_also_after_a_refusal(tmp_path, monkeypatc
         assert LOGIN_LINK in _login_form(r.content)
 
 
-def test_anonymous_public_html_doc_gains_the_link_before_its_last_body_close(tmp_path, monkeypatch):
-    # The fixture's first `</body>` is literal text inside the document.
+@pytest.mark.parametrize("slug, body, tail", [
+    # The first `</body>` is literal text inside the document.
+    ("pub/lastclose", b"<html><body><p>about the </body> tag</p></body></html>", b"</body></html>"),
+    ("pub/caps", b"<h1>caps</h1></BODY>", b"</BODY>"),
+    ("pub/frag", b"<h1>fragment</h1>", b""),
+    # A latest slug, not a version path.
+    ("a/vx", b"<html><body><h1>vt</h1></body></html>", b"</body></html>"),
+])
+def test_anonymous_public_doc_gains_the_link_before_its_last_body_close(
+        tmp_path, monkeypatch, slug, body, tail):
     monkeypatch.setenv(ENV, _notice_file(tmp_path, "# Notice fixture\n"))
-    body = b"<html><body><h1>pub</h1><p>about the </body> tag</p></body></html>"
-    r = _anon_public_doc(slug="pub/lastclose", body=body)
+    r = _anon_public_doc(slug, body)
     assert r.status_code == 200
-    assert r.content.endswith(LINK + b"</body></html>")
-    assert r.content.count(LINK) == 1
-
-
-def test_link_injection_reads_a_uppercase_body_close(tmp_path, monkeypatch):
-    monkeypatch.setenv(ENV, _notice_file(tmp_path, "# Notice fixture\n"))
-    r = _anon_public_doc(slug="pub/caps", body=b"<h1>caps</h1></BODY>")
-    assert r.status_code == 200
-    assert r.content.endswith(LINK + b"</BODY>")
-
-
-def test_link_is_appended_when_the_document_has_no_body_close(tmp_path, monkeypatch):
-    monkeypatch.setenv(ENV, _notice_file(tmp_path, "# Notice fixture\n"))
-    r = _anon_public_doc(slug="pub/frag", body=b"<h1>fragment</h1>")
-    assert r.status_code == 200
-    assert r.content == b"<h1>fragment</h1>" + LINK
+    assert r.content == body.removesuffix(tail) + LINK + tail
 
 
 def test_anonymous_public_markdown_doc_renders_with_the_link(tmp_path, monkeypatch):
@@ -171,16 +148,8 @@ def test_the_injected_link_opens_the_page(tmp_path, monkeypatch):
 def test_stored_blob_is_untouched_by_the_anonymous_view(tmp_path, monkeypatch):
     monkeypatch.setenv(ENV, _notice_file(tmp_path, "# Notice fixture\n"))
     body = b"<h1>verbatim</h1>"
-    c = _client()
-    assert _publish(c, "pub/stored", body=body).status_code == 200
-    assert _set_public(c, "pub/stored", True, KEY).status_code == 200
-    path = storage.blob_path("pub/stored", 1)
-    with open(path, "rb") as f:
-        before = f.read()
-    assert before == body
-    r = _client().get("/d/pub/stored")
-    assert LINK in r.content
-    with open(path, "rb") as f:
+    assert LINK in _anon_public_doc("pub/stored", body).content
+    with open(storage.blob_path("pub/stored", 1), "rb") as f:
         assert f.read() == body
 
 
@@ -192,14 +161,6 @@ def test_keyed_and_signed_in_readers_get_the_document_verbatim(tmp_path, monkeyp
     assert c.get("/d/pub/ownview", headers=KEY).content == body
     c.cookies.set("session", session.make_session_token(1))
     assert c.get("/d/pub/ownview").content == body
-
-
-def test_anonymous_public_v_tail_slug_gets_the_injected_link(tmp_path, monkeypatch):
-    # `a/vx` is a latest slug, not a version path.
-    monkeypatch.setenv(ENV, _notice_file(tmp_path, "# Notice fixture\n"))
-    r = _anon_public_doc(slug="a/vx", body=b"<html><body><h1>vt</h1></body></html>")
-    assert r.status_code == 200
-    assert r.content.endswith(LINK + b"</body></html>")
 
 
 def test_privacy_subpaths_stay_gated_even_when_configured(tmp_path, monkeypatch):
@@ -214,9 +175,7 @@ def test_privacy_subpaths_stay_gated_even_when_configured(tmp_path, monkeypatch)
 
 def test_version_route_stays_gated_while_the_notice_is_configured(tmp_path, monkeypatch):
     monkeypatch.setenv(ENV, _notice_file(tmp_path, "# Notice fixture\n"))
-    c = _client()
-    assert _publish(c, "pub/gatever").status_code == 200
-    assert _set_public(c, "pub/gatever", True, KEY).status_code == 200
+    assert _anon_public_doc("pub/gatever").status_code == 200
     r = _client().get("/d/pub/gatever/v1", follow_redirects=False)
     assert r.status_code == 302
     assert r.headers["location"].split("?")[0] == "/login"

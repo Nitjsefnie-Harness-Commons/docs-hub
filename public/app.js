@@ -13,6 +13,7 @@ const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
 // ── data layer ──
 
+const SITE = location.host || 'docs-hub';   // a page opened from a file has no host
 let _docs = null;        // cached GET /api/list
 const _versions = new Map();  // slug → GET /api/versions/<slug>
                               // a Map: the URL gives the slug, and `__proto__`
@@ -81,7 +82,7 @@ function renderTopbar(opts = {}) {
     <header class="topbar">
       <a href="#/" class="brand" style="color:inherit">
         <span class="prompt">$</span>
-        <span class="host">docs.nitjsefni.eu</span>
+        <span class="host">${esc(SITE)}</span>
         <span class="cursor"></span>
       </a>
       <div class="crumbs">${crumbHtml}</div>
@@ -542,11 +543,10 @@ async function render() {
   }
   document.title =
     ({
-      index: 'docs.nitjsefni.eu',
       versions: 'versions · docs',
       viewer: (findDoc(route.slug)?.title || route.slug) + ' · docs',
       '404': '404 · docs',
-    })[route.name] || 'docs.nitjsefni.eu';
+    })[route.name] || SITE;
   _lastSig = failed ? null : currentSig(route);   // null: the next good poll redraws
 }
 

@@ -116,4 +116,5 @@ def schema_check() -> None:
             "AND column_name='config'"
         ).fetchone()
         if row is None or row[0] != "jsonb":
-            raise RuntimeError("auth DB users.config (jsonb) missing")
+            raise RuntimeError("auth DB users.config (jsonb) missing — "
+                               "see README, First installation")
