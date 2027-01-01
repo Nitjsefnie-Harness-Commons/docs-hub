@@ -32,9 +32,8 @@ def test_get_reports_an_unwritable_output_path(
         tmp_path, run_cli, capsys, target, error_number):
     out = tmp_path / target
     assert run_cli("get", "a/b", "-o", str(out)) == 1
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    assert captured.err == f"ERROR: cannot write {out}: {os.strerror(error_number)}\n"
+    assert capsys.readouterr() == (
+        "", f"ERROR: cannot write {out}: {os.strerror(error_number)}\n")
 
 
 def test_get_reports_permission_denied_for_the_output_path(tmp_path, monkeypatch, run_cli, capsys):
@@ -46,10 +45,15 @@ def test_get_reports_permission_denied_for_the_output_path(tmp_path, monkeypatch
     # chmod cannot deny writes to root, so inject the OS failure at open.
     monkeypatch.setattr(cli, "open", denied_open, raising=False)
     assert run_cli("get", "a/b", "-o", str(out)) == 1
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    assert captured.err == f"ERROR: cannot write {out}: {os.strerror(errno.EACCES)}\n"
+    assert capsys.readouterr() == (
+        "", f"ERROR: cannot write {out}: {os.strerror(errno.EACCES)}\n")
     assert not out.exists()
+
+
+def _assert_invalid(run_cli, capsys, argv, body, preview=None):
+    assert run_cli(*argv, body=body) == 1
+    line = f"ERROR: HTTP 200: invalid response: {preview or body.decode()}\n"
+    assert capsys.readouterr() == ("", line)
 
 
 @pytest.mark.parametrize("argv", [("list",), ("versions", "a/b"), ("tags",)])
@@ -66,10 +70,7 @@ def test_get_reports_permission_denied_for_the_output_path(tmp_path, monkeypatch
     (b"x" * 199 + b"\x1bhidden", "x" * 199 + r"\x1b"),
 ])
 def test_read_commands_report_malformed_replies(run_cli, capsys, argv, body, preview):
-    assert run_cli(*argv, body=body) == 1
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    assert captured.err == f"ERROR: HTTP 200: invalid response: {preview}\n"
+    _assert_invalid(run_cli, capsys, argv, body, preview)
 
 
 _READ_COMMANDS = [
@@ -86,10 +87,7 @@ _READ_COMMANDS = [
 def test_read_commands_reject_invalid_containers_and_rows(
         run_cli, capsys, argv, key, _valid_row, rows):
     body = json.dumps({key: rows}).encode()
-    assert run_cli(*argv, body=body) == 1
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    assert captured.err == f"ERROR: HTTP 200: invalid response: {body.decode()}\n"
+    _assert_invalid(run_cli, capsys, argv, body)
 
 
 @pytest.mark.parametrize("argv, key, valid_row", _READ_COMMANDS)
@@ -97,36 +95,25 @@ def test_read_commands_reject_invalid_containers_and_rows(
 def test_read_commands_validate_all_rows_before_printing(
         run_cli, capsys, argv, key, valid_row, invalid_row):
     body = json.dumps({key: [valid_row, invalid_row]}).encode()
-    assert run_cli(*argv, body=body) == 1
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    assert captured.err == f"ERROR: HTTP 200: invalid response: {body.decode()}\n"
+    _assert_invalid(run_cli, capsys, argv, body)
 
 
 @pytest.mark.parametrize("argv, key, _valid_row", _READ_COMMANDS)
 def test_read_commands_accept_empty_lists(run_cli, capsys, argv, key, _valid_row):
     assert run_cli(*argv, body=json.dumps({key: []}).encode()) == 0
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    assert captured.err == ""
+    assert capsys.readouterr() == ("", "")
 
 
 @pytest.mark.parametrize("argv, key, valid_row", _READ_COMMANDS)
 def test_read_commands_reject_unformattable_rows(run_cli, capsys, argv, key, valid_row):
     field = {"docs": "slug", "versions": "version", "tags": "count"}[key]
     body = json.dumps({key: [{**valid_row, field: []}]}).encode()
-    assert run_cli(*argv, body=body) == 1
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    assert captured.err == f"ERROR: HTTP 200: invalid response: {body.decode()}\n"
+    _assert_invalid(run_cli, capsys, argv, body)
 
 
 def test_list_validates_filtered_rows_before_printing(run_cli, capsys):
     body = b'{"docs": [{"tags": ["hidden"]}]}'
-    assert run_cli("list", "--untagged", body=body) == 1
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    assert captured.err == f"ERROR: HTTP 200: invalid response: {body.decode()}\n"
+    _assert_invalid(run_cli, capsys, ("list", "--untagged"), body)
 
 
 def test_get_help_describes_heading_and_bold_markers(run_cli, capsys):
@@ -136,3 +123,13 @@ def test_get_help_describes_heading_and_bold_markers(run_cli, capsys):
     help_text = " ".join(capsys.readouterr().out.split())
     assert "#" in help_text and "######" in help_text
     assert "heading" in help_text and "**bold**" in help_text
+
+
+def test_a_hub_address_without_a_scheme_is_an_error_line(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "_DEFAULT_URL", "docs.example.com")
+    monkeypatch.setattr(sys, "argv", ["docs-hub", "list"])
+    with pytest.raises(SystemExit) as stopped:
+        cli.main()
+    assert stopped.value.code == 2
+    assert capsys.readouterr() == ("", "ERROR: DOCS_HUB_URL must start with https:// or http://, "
+                                       "got docs.example.com\n")

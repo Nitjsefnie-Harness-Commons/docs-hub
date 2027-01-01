@@ -7,90 +7,17 @@ import http.client
 import json
 import mimetypes
 import os
-import re
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from html.parser import HTMLParser
 
 from ._settings import setting
+from ._text import html_to_text
 
 # The hub host is deployment identity: no literal in a script that ships to every machine.
 _DEFAULT_URL = setting("DOCS_HUB_URL", "")
-
-_SKIP_TAGS = {"script", "style", "head", "title", "noscript", "template"}
-_HEADING_TAGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
-_BLOCK_TAGS = {"p", "div", "br", "hr", "li", "tr", "section", "article",
-               "header", "footer", "nav", "aside", "main", "ul", "ol",
-               "table", "thead", "tbody", "blockquote", "pre", "figure",
-               "figcaption"} | _HEADING_TAGS
-
-
-class _TextExtractor(HTMLParser):
-    def __init__(self) -> None:
-        super().__init__()
-        self._parts: list[str] = []
-        self._skip_depth = 0
-        self._in_heading = False
-        self._bold_depth = 0
-        self._bold_open = False
-        self._bold_end = -1
-
-    def handle_starttag(self, tag: str, attrs: list) -> None:
-        if tag in _SKIP_TAGS:
-            self._skip_depth += 1
-        elif tag in _BLOCK_TAGS:
-            self._parts.append(" " if self._in_heading else "\n")
-            if self._skip_depth == 0 and tag in _HEADING_TAGS:
-                self._in_heading = True
-                self._parts.append("#" * int(tag[1]) + " ")
-        elif self._skip_depth == 0 and tag in {"strong", "b"}:
-            self._bold_depth += 1
-        elif self._skip_depth == 0 and tag in {"td", "th"}:
-            self._parts.append(" | ")
-
-    def handle_endtag(self, tag: str) -> None:
-        if tag in _SKIP_TAGS and self._skip_depth:
-            self._skip_depth -= 1
-        elif tag in _BLOCK_TAGS:
-            if self._skip_depth == 0 and tag in _HEADING_TAGS:
-                self._in_heading = False
-            self._parts.append(" " if self._in_heading else "\n")
-        elif self._skip_depth == 0 and tag in {"strong", "b"} and self._bold_depth:
-            self._bold_depth -= 1
-            if self._bold_depth == 0 and self._bold_open:
-                self._parts.append("**")
-                self._bold_end = len(self._parts) - 1
-                self._bold_open = False
-
-    def handle_data(self, data: str) -> None:
-        if self._skip_depth == 0:
-            if self._in_heading:
-                data = re.sub(r"\s+", " ", data)
-            if self._bold_depth and not self._bold_open and data.strip():
-                # Merge touching runs without mistaking literal ** for a closing marker.
-                if self._parts and self._bold_end == len(self._parts) - 1:
-                    self._parts.pop()
-                else:
-                    self._parts.append("**")
-                self._bold_end = -1
-                self._bold_open = True
-            self._parts.append(data)
-
-    def text(self) -> str:
-        return "".join(self._parts)
-
-
-def _html_to_text(raw: bytes) -> str:
-    parser = _TextExtractor()
-    parser.feed(raw.decode("utf-8", "replace"))
-    parser.close()
-    lines = [re.sub(r"[ \t\f\v]+", " ", ln).strip()
-             for ln in parser.text().splitlines()]
-    out = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
-    return out + "\n" if out else ""
 
 
 def _base_url() -> str:
@@ -99,7 +26,16 @@ def _base_url() -> str:
         print("ERROR: DOCS_HUB_URL not set (env or ~/.agent-bundle/settings.json)",
               file=sys.stderr)
         sys.exit(2)
+    if not url.lower().startswith(("https://", "http://")):
+        print(f"ERROR: DOCS_HUB_URL must start with https:// or http://, got {url}",
+              file=sys.stderr)
+        sys.exit(2)
     return url.rstrip("/")
+
+
+def _quote(slug: str) -> str:
+    # replace: an argument that is not UTF-8 arrives with surrogates, which cannot be encoded.
+    return urllib.parse.quote(slug, errors="replace")
 
 
 def _api_key() -> str:
@@ -215,14 +151,15 @@ def cmd_publish(args: argparse.Namespace) -> int:
 
 
 def cmd_get(args: argparse.Namespace) -> int:
-    path = f"/d/{args.slug}/v{args.version}" if args.version else f"/api/doc/{args.slug}"
+    slug = _quote(args.slug)
+    path = f"/d/{slug}/v{args.version}" if args.version else f"/api/doc/{slug}"
     status, raw, content_type = _request("GET", path)
     if status != 200:
         print(f"ERROR: HTTP {status}", file=sys.stderr)
         return 1
     # Stripping Markdown as HTML would eat every `<` construct in it.
     strip = args.text_only and not content_type.lower().startswith("text/markdown")
-    out = _html_to_text(raw).encode("utf-8") if strip else raw
+    out = html_to_text(raw).encode("utf-8") if strip else raw
     if args.output:
         try:
             with open(args.output, "wb") as f:
@@ -281,7 +218,7 @@ def cmd_list(args: argparse.Namespace) -> int:
 
 
 def cmd_versions(args: argparse.Namespace) -> int:
-    status, raw, _ = _request("GET", f"/api/versions/{args.slug}")
+    status, raw, _ = _request("GET", f"/api/versions/{_quote(args.slug)}")
     if status != 200:
         print(f"ERROR: HTTP {status}", file=sys.stderr)
         return 1
@@ -380,6 +317,17 @@ def cmd_delete(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run(args: argparse.Namespace) -> int:
+    try:
+        status = args.func(args)
+        sys.stdout.flush()
+        return status
+    except BrokenPipeError:
+        # The reader has all it wanted (`| head`); the flush at exit must not find the pipe again.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return 0
+
+
 def main() -> int:
     for _stream in (sys.stdout, sys.stderr):
         # getattr, because typeshed types sys.stdout as TextIO, which has no `reconfigure`.
@@ -415,8 +363,9 @@ def main() -> int:
     p.add_argument("-o", "--output", default="")
     p.add_argument("--text-only", action="store_true",
                    help="strip HTML to text with #–###### heading prefixes, "
-                        "**bold** markers and a | before each table cell (a "
-                        "Markdown document is already text and passes through)")
+                        "**bold** markers and a | before each table cell, code "
+                        "blocks kept as they are (a Markdown document is already "
+                        "text and passes through)")
     p.set_defaults(func=cmd_get)
 
     p = sub.add_parser("list")
@@ -452,8 +401,7 @@ def main() -> int:
                         "documents published since the preview are left")
     p.set_defaults(func=cmd_delete, parser=p)
 
-    args = ap.parse_args()
-    return args.func(args)
+    return _run(ap.parse_args())
 
 
 if __name__ == "__main__":

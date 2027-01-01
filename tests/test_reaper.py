@@ -33,11 +33,8 @@ def _row_count(slug):
 def test_lifespan_reaper_purges_expired_docs(monkeypatch):
     monkeypatch.setenv("DOCS_HUB_PURGE_INTERVAL_SECONDS", "0.05")
     with TestClient(app) as c:
-        c.post("/api/publish",
-               data={"slug": "reap/me", "title": "R", "from": "analyst",
-                     "ttl": "1h"},
-               files={"file": ("d.html", b"<h1>x</h1>", "text/html")},
-               headers=KEY)
+        c.post("/api/publish", headers=KEY, files={"file": ("d.html", b"<h1>x</h1>", "text/html")},
+               data={"slug": "reap/me", "title": "R", "from": "analyst", "ttl": "1h"})
         _backdate("reap/me")
         deadline = time.monotonic() + 5
         while _row_count("reap/me") and time.monotonic() < deadline:
@@ -140,11 +137,8 @@ def test_lifespan_waits_for_purge_before_closing_pools(
     assert not thread.is_alive(), "shutdown did not finish"
     assert order == ["purge-finished", "close_pools"]
     assert not errors
-    assert order.count("close_pools") == 1
     # pylint: disable-next=protected-access
-    assert db._DOCS is None
-    # pylint: disable-next=protected-access
-    assert db._AUTH is None
+    assert (db._DOCS, db._AUTH) == (None, None)
 
 
 @pytest.mark.parametrize("purge_fails", [False, True])
@@ -191,7 +185,7 @@ def test_loop_drains_purge_through_repeated_cancellation(
     asyncio.run(run())
 
 
-def _run_shutdown_probe(mode: str) -> subprocess.CompletedProcess[str]:
+def _run_shutdown_probe(mode: str) -> list[str]:
     script = textwrap.dedent("""
         import asyncio
         import sys
@@ -295,18 +289,10 @@ def _run_shutdown_probe(mode: str) -> subprocess.CompletedProcess[str]:
             task = asyncio.create_task(reaper.loop(60))
             # Observe submission itself, without queueing another executor job.
             async with asyncio.timeout(2):
-                if queued:
-                    while not purge_queued.is_set():
-                        await asyncio.sleep(0.001)
-                elif pre_entry:
-                    while not before_entry.is_set():
-                        await asyncio.sleep(0.001)
-                elif mode == "decision":
-                    while not decision_checked.is_set():
-                        await asyncio.sleep(0.001)
-                else:
-                    while not started.is_set():
-                        await asyncio.sleep(0.001)
+                reached = {"queued": purge_queued, "running": started,
+                           "decision": decision_checked}.get(mode, before_entry)
+                while not reached.is_set():
+                    await asyncio.sleep(0.001)
             if pre_entry or mode == "decision":
                 assert futures[0].running(), "executor has not claimed the job"
                 if mode == "pre-entry-outer":
@@ -343,37 +329,34 @@ def _run_shutdown_probe(mode: str) -> subprocess.CompletedProcess[str]:
             print("skipped", flush=True)
         print("runner-finished", flush=True)
     """)
-    return subprocess.run([sys.executable, "-c", script, mode],
-                          capture_output=True, text=True, check=False, timeout=5)
+    result = subprocess.run([sys.executable, "-c", script, mode],
+                            capture_output=True, text=True, check=False, timeout=5)
+    assert result.returncode == 0, result.stderr
+    return result.stdout.splitlines()
 
 
 @pytest.mark.parametrize("queued", [False, True])
 def test_runner_shutdown_drains_running_or_cancels_queued_purge(queued: bool) -> None:
     """Runner shutdown cancels the inner task too; a subprocess bounds a spinning drain."""
-    result = _run_shutdown_probe("queued" if queued else "running")
-    assert result.returncode == 0, result.stderr
-    assert "runner-finished" in result.stdout
+    lines = _run_shutdown_probe("queued" if queued else "running")
+    assert "runner-finished" in lines
     if queued:
-        assert "purge-queued" in result.stdout
-        assert "blocker-finished" in result.stdout
-        assert "purge-started" not in result.stdout
+        assert {"purge-queued", "blocker-finished"} <= set(lines)
+        assert "purge-started" not in lines
     else:
-        assert "purge-finished" in result.stdout
+        assert "purge-finished" in lines
 
 
 @pytest.mark.parametrize("cancel_inner", [False, True])
 def test_cancellation_before_wrapper_entry_skips_purge(cancel_inner: bool) -> None:
     """An executor future can run before the wrapper enters; the wrapper must skip the purge."""
-    result = _run_shutdown_probe("pre-entry" if cancel_inner else "pre-entry-outer")
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == ["reaper-finished", "skipped", "runner-finished"]
+    lines = _run_shutdown_probe("pre-entry" if cancel_inner else "pre-entry-outer")
+    assert lines == ["reaper-finished", "skipped", "runner-finished"]
 
 
 def test_cancellation_during_start_decision_drains_purge() -> None:
     """A check-then-act mutant loses a purge whose start commits after the skip check."""
-    result = _run_shutdown_probe("decision")
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == [
+    assert _run_shutdown_probe("decision") == [
         "purge-started", "purge-finished", "reaper-finished", "runner-finished"]
 
 
@@ -395,10 +378,8 @@ def test_loop_survives_a_failing_purge(monkeypatch):
                 break
             await asyncio.sleep(0.01)
         task.cancel()
-        try:
+        with suppress(asyncio.CancelledError):
             await task
-        except asyncio.CancelledError:
-            pass
 
     asyncio.run(run())
     assert len(calls) >= 2
@@ -414,8 +395,7 @@ def test_start_reads_the_interval_from_the_environment(monkeypatch):
     monkeypatch.setattr(reaper, "loop", fake_loop)
 
     async def run():
-        task = reaper.start()
-        await task
+        await reaper.start()
 
     asyncio.run(run())
     assert seen["interval"] == 123.5
@@ -433,24 +413,17 @@ def test_start_rejects_a_non_positive_or_unparseable_interval(monkeypatch, raw):
         asyncio.run(run())
 
 
-def test_lifespan_closes_the_pools_when_the_interval_is_bad(monkeypatch):
-    """reaper.start() runs inside the lifespan's try; the non-daemon pool threads must close."""
-    monkeypatch.setenv("DOCS_HUB_PURGE_INTERVAL_SECONDS", "0")
-    with pytest.raises(ValueError, match="DOCS_HUB_PURGE_INTERVAL_SECONDS"):
-        with TestClient(app):
-            pass
-    # The pool global is the only observable proof the finally ran.
-    # pylint: disable-next=protected-access
-    assert db._DOCS is None
-
-
-def test_lifespan_closes_the_pools_when_the_schema_check_fails(monkeypatch):
-    """schema_check() runs inside the lifespan's try too; migrate() has already opened the pools."""
+@pytest.mark.parametrize("message", ["DOCS_HUB_PURGE_INTERVAL_SECONDS", "expires_at is missing"])
+def test_lifespan_closes_the_pools_when_startup_fails(monkeypatch, message):
+    """Both checks run inside the lifespan's try; the non-daemon pool threads must close."""
     def boom():
-        raise RuntimeError("docs.expires_at is missing")
+        raise ValueError(message)
 
-    monkeypatch.setattr(db, "schema_check", boom)
-    with pytest.raises(RuntimeError, match="expires_at"):
+    if message.startswith("DOCS_HUB"):
+        monkeypatch.setenv("DOCS_HUB_PURGE_INTERVAL_SECONDS", "0")
+    else:
+        monkeypatch.setattr(db, "schema_check", boom)
+    with pytest.raises(ValueError, match=message):
         with TestClient(app):
             pass
     # The pool global is the only observable proof the finally ran.

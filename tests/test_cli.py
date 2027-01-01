@@ -53,33 +53,32 @@ def _env():
             "PYTHONPATH": str(_REPO)}
 
 
-def _run(*args, check=False):
+def _run(*args, **env):
     return subprocess.run([*CLI, *args], capture_output=True, text=True,
-                          env=_env(), cwd=str(_REPO), check=check)
+                          env={**_env(), **env}, cwd=str(_REPO), check=False)
+
+
+def _publish(tmp_path, slug, body, *options, name="d.html"):
+    doc = tmp_path / name
+    doc.write_text(body, encoding="utf-8")
+    pub = _run("publish", str(doc), "--slug", slug, "--title", slug, "--from", "analyst", *options)
+    assert pub.returncode == 0, pub.stderr
+    return pub
 
 
 def test_cli_publish_get_list(tmp_path, cli_server):
-    doc = tmp_path / "d.html"
-    doc.write_text("<h1>cli</h1>", encoding="utf-8")
-    pub = _run("publish", str(doc), "--slug", "cli/demo",
-               "--title", "CLI Demo", "--from", "analyst")
-    assert pub.returncode == 0, pub.stderr
+    pub = _publish(tmp_path, "cli/demo", "<h1>cli</h1>")
     assert "cli/demo" in pub.stdout
     out = tmp_path / "got.html"
     get = _run("get", "cli/demo", "-o", str(out))
     assert get.returncode == 0, get.stderr
     assert out.read_text(encoding="utf-8") == "<h1>cli</h1>"
-    lst = _run("list")
-    assert "cli/demo" in lst.stdout
+    assert "cli/demo" in _run("list").stdout
 
 
 def test_cli_publish_with_a_ttl_reports_and_lists_the_expiry(tmp_path, cli_server):
     # The expiry is the server's clock, so only the suffix shape is asserted.
-    doc = tmp_path / "d.html"
-    doc.write_text("<h1>ttl</h1>", encoding="utf-8")
-    pub = _run("publish", str(doc), "--slug", "cli/ttl", "--title", "CLI Ttl",
-               "--from", "analyst", "--ttl", "1h")
-    assert pub.returncode == 0, pub.stderr
+    pub = _publish(tmp_path, "cli/ttl", "<h1>ttl</h1>", "--ttl", "1h")
     assert "(expires " in pub.stdout, pub.stdout
     lst = _run("list")
     row = [ln for ln in lst.stdout.splitlines() if ln.startswith("cli/ttl ")]
@@ -90,11 +89,7 @@ def test_cli_publish_with_a_ttl_reports_and_lists_the_expiry(tmp_path, cli_serve
 def test_cli_publishes_and_reads_back_markdown(tmp_path, cli_server):
     # `get --text-only` must return Markdown byte-for-byte: the HTML stripper must not run on it.
     source = "# Title\n\nA line with <b>angle brackets</b> & an entity.\n"
-    doc = tmp_path / "d.md"
-    doc.write_text(source, encoding="utf-8")
-    pub = _run("publish", str(doc), "--slug", "cli/md", "--title", "CLI Md",
-               "--from", "analyst")
-    assert pub.returncode == 0, pub.stderr
+    pub = _publish(tmp_path, "cli/md", source, name="d.md")
     assert pub.stdout.rstrip("\n").endswith(" [markdown]"), pub.stdout
     got = _run("get", "cli/md", "--text-only")
     assert got.returncode == 0, got.stderr
@@ -102,11 +97,8 @@ def test_cli_publishes_and_reads_back_markdown(tmp_path, cli_server):
 
 
 def test_cli_tags(tmp_path, cli_server):
-    doc = tmp_path / "d.html"
-    doc.write_text("<h1>t</h1>", encoding="utf-8")
     for slug, tags in (("cli/a", "spec,draft"), ("cli/b", "spec")):
-        _run("publish", str(doc), "--slug", slug, "--title", slug,
-             "--tags", tags, "--from", "analyst", check=True)
+        _publish(tmp_path, slug, "<h1>t</h1>", "--tags", tags)
     out = _run("tags")
     assert out.returncode == 0, out.stderr
     lines = [ln.strip() for ln in out.stdout.strip().splitlines()]
@@ -116,11 +108,8 @@ def test_cli_tags(tmp_path, cli_server):
 
 def test_cli_versions_and_text_only(tmp_path, cli_server):
     # --text-only is the only path where the CLI transforms the server's bytes.
-    doc = tmp_path / "d.html"
     for body in ("<h1>one</h1>", "<h1>two</h1><script>ignore()</script>"):
-        doc.write_text(body, encoding="utf-8")
-        _run("publish", str(doc), "--slug", "cli/vers", "--title", "Versions",
-             "--from", "analyst", check=True)
+        _publish(tmp_path, "cli/vers", body)
     vers = _run("versions", "cli/vers")
     assert vers.returncode == 0, vers.stderr
     lines = vers.stdout.strip().splitlines()
@@ -132,20 +121,14 @@ def test_cli_versions_and_text_only(tmp_path, cli_server):
 
 
 def test_cli_rejects_a_missing_api_key(tmp_path, cli_server):
-    # A blank key alone would still fall back to ~/.agent-bundle/settings.json, so HOME is emptied
-    # too.
-    env = {**_env(), "DOCS_HUB_API_KEY": "", "HOME": str(tmp_path)}
-    got = subprocess.run([*CLI, "list"], capture_output=True, text=True,
-                         env=env, cwd=str(_REPO), check=False)
+    # A blank key alone would fall back to ~/.agent-bundle/settings.json, so HOME is emptied too.
+    got = _run("list", DOCS_HUB_API_KEY="", HOME=str(tmp_path))
     assert got.returncode == 2
     assert "DOCS_HUB_API_KEY not set" in got.stderr
 
 
 def test_cli_delete_previews_then_confirms_against_the_real_endpoint(tmp_path, cli_server):
-    doc = tmp_path / "d.html"
-    doc.write_text("<h1>gone</h1>", encoding="utf-8")
-    _run("publish", str(doc), "--slug", "cli/gone", "--title", "Gone",
-         "--from", "analyst", check=True)
+    _publish(tmp_path, "cli/gone", "<h1>gone</h1>")
     preview = _run("delete", "--slug", "cli/gone")
     assert preview.returncode == 0, preview.stderr
     assert "cli/gone" in preview.stdout
@@ -184,13 +167,29 @@ def test_cli_delete_options_send_exactly_the_endpoint_filter_keys(monkeypatch):
 
 
 def test_cli_republish_keeps_tags_and_project_until_told_to_clear_them(tmp_path, cli_server):
-    doc = tmp_path / "d.html"
-    doc.write_text("<h1>kept</h1>", encoding="utf-8")
-    publish = ["publish", str(doc), "--slug", "cli/kept", "--title", "Kept", "--from", "analyst"]
-    _run(*publish, "--tags", "spec,draft", "--project", "hub", check=True)
-    _run(*publish, check=True)
+    kept = (tmp_path, "cli/kept", "<h1>kept</h1>")
+    _publish(*kept, "--tags", "spec,draft", "--project", "hub")
+    _publish(*kept)
     assert "v2" in _run("list", "--project", "hub").stdout
     assert "[spec,draft]" in _run("list").stdout
-    _run(*publish, "--tags", "", "--project", "", check=True)
+    _publish(*kept, "--tags", "", "--project", "")
     assert _run("list", "--project", "hub").stdout == ""
     assert "[-]" in _run("list", "--untagged").stdout
+
+
+@pytest.mark.parametrize("command", ["get", "versions"])
+@pytest.mark.parametrize("slug", ["přehled", "a b", "a?b", "a\udcff"])
+def test_a_slug_no_document_can_have_reads_as_not_found(cli_server, command, slug):
+    got = _run(command, slug)
+    assert (got.returncode, got.stderr) == (1, "ERROR: HTTP 404\n")
+
+
+def test_cli_get_into_a_reader_that_stops_early_is_quiet(tmp_path, cli_server):
+    # `docs-hub get SLUG | head`, with a document larger than a pipe holds.
+    _publish(tmp_path, "cli/long", "<p>line</p>\n" * 100_000)
+    with subprocess.Popen([*CLI, "get", "cli/long", "--text-only"], stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=True, env=_env(), cwd=str(_REPO)) as proc:
+        assert proc.stdout is not None and proc.stderr is not None
+        assert proc.stdout.readline() == "line\n"
+        proc.stdout.close()
+        assert (proc.stderr.read(), proc.wait(30)) == ("", 0)
