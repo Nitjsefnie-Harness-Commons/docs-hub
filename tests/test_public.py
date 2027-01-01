@@ -67,6 +67,27 @@ def test_html_api_has_artifact_sandbox_with_human_cookie():
     assert _client().get("/api/doc/priv/api-sandbox").status_code == 401
 
 
+def test_served_spa_iframe_has_no_same_origin_authority():
+    r = _client().get("/app.js", headers=KEY)
+    assert r.status_code == 200
+    # A browser grants only what both the frame and the document's own policy allow.
+    frame = r.text.split('sandbox="')[1].split('"')[0].split()
+    assert ["sandbox", *frame] == ARTIFACT_CSP.split()
+    assert {"allow-modals", "allow-popups-to-escape-sandbox",
+            "allow-top-navigation-by-user-activation"} < set(frame)
+    assert "allow-same-origin" not in r.text
+
+
+def test_only_a_framed_document_gets_the_link_script():
+    c = _client()
+    _publish(c, "docs/linked", body=b'<a href="https://example.com/">out</a>')
+    for path in ("/d/docs/linked", "/d/docs/linked/v1"):
+        framed = c.get(path, headers={**KEY, "Sec-Fetch-Dest": "iframe"}).content
+        assert framed.startswith(b'<a href="https://example.com/">out</a>\n<script>')
+        alone = c.get(path, headers={**KEY, "Sec-Fetch-Dest": "document"}).content
+        assert alone == b'<a href="https://example.com/">out</a>'
+
+
 def test_public_flag_survives_republish():
     c = _client()
     _publish(c, "pub/sticky", body=b"<h1>v1</h1>")

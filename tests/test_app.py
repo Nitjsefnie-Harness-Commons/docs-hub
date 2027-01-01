@@ -236,27 +236,6 @@ def test_static_assets_served_when_authed():
     assert c.get("/styles.css").status_code == 200
 
 
-def test_served_spa_iframe_has_no_same_origin_authority():
-    r = _client().get("/app.js", headers=KEY)
-    assert r.status_code == 200
-    # A browser grants only what both the frame and the document's own policy allow.
-    frame = r.text.split('sandbox="')[1].split('"')[0].split()
-    assert ["sandbox", *frame] == views.ARTIFACT_CSP.split()
-    assert {"allow-modals", "allow-popups-to-escape-sandbox",
-            "allow-top-navigation-by-user-activation"} < set(frame)
-    assert "allow-same-origin" not in r.text
-
-
-def test_only_a_framed_document_gets_the_link_script():
-    c = _client()
-    _publish(c, "docs/linked", body=b'<a href="https://example.com/">out</a>')
-    for path in ("/d/docs/linked", "/d/docs/linked/v1"):
-        framed = c.get(path, headers={**KEY, "Sec-Fetch-Dest": "iframe"}).content
-        assert framed.startswith(b'<a href="https://example.com/">out</a>\n<script>')
-        alone = c.get(path, headers={**KEY, "Sec-Fetch-Dest": "document"}).content
-        assert alone == b'<a href="https://example.com/">out</a>'
-
-
 def test_index_stamps_asset_mtime():
     c = _client()
     c.cookies.set("session", session.make_session_token(1))
