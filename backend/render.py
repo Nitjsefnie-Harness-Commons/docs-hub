@@ -18,6 +18,8 @@ body { margin: 0; background: var(--bg); color: var(--fg);
        font-family: system-ui, -apple-system, "Segoe UI", Roboto,
                     "Helvetica Neue", Arial, sans-serif;
        line-height: 1.55; }
+@media (max-device-width: 600px) and (min-width: 900px) { html { zoom: 2.4; } }
+@media (max-device-width: 385px) and (min-width: 900px) { html { zoom: 2.7; } }
 main.md { padding: 2rem 1.25rem 4rem; }
 main.md > :first-child { margin-top: 0; }
 h1, h2, h3, h4, h5, h6 { line-height: 1.25; margin: 2rem 0 0.75rem; }

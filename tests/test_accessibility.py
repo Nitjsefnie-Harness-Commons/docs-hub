@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.app import app
+from backend.render import render_markdown
 
 _PUBLIC = Path(__file__).resolve().parent.parent / "public"
 _SCRIPT = (_PUBLIC / "app.js").read_text(encoding="utf-8")
@@ -13,19 +14,13 @@ _STYLES = (_PUBLIC / "styles.css").read_text(encoding="utf-8")
 
 @pytest.mark.parametrize("label, name", [("User ID", "user_id"), ("Password", "password")])
 def test_login_labels_name_their_inputs(label: str, name: str) -> None:
-    response = TestClient(app).get("/login")
-    assert response.status_code == 200
-    forms = re.findall(r"<form\b[^>]*>(.*?)</form>", response.text, re.S)
-    assert len(forms) == 1
-    labels = re.findall(rf"<label\b([^>]*)>\s*{label}\s*</label>", forms[0])
-    assert len(labels) == 1
-    target = re.search(r'\sfor="([^"]+)"', labels[0])
+    page = TestClient(app).get("/login").text
+    form, = re.findall(r"<form\b[^>]*>(.*?)</form>", page, re.S)
+    attributes, = re.findall(rf"<label\b([^>]*)>\s*{label}\s*</label>", form)
+    target = re.search(r'\sfor="([^"]+)"', attributes)
     assert target is not None, f"{label} label needs a non-empty for attribute"
-    inputs = re.findall(rf'<input\b[^>]*\sname="{name}"[^>]*>', forms[0])
-    assert len(inputs) == 1
-    input_id = re.search(r'\sid="([^"]+)"', inputs[0])
-    assert input_id is not None, f"{label} input needs a non-empty id"
-    assert target[1] == input_id[1]
+    field, = re.findall(rf'<input\b[^>]*\sname="{name}"[^>]*>', form)
+    assert f' id="{target[1]}"' in field, f"{label} input needs the id its label names"
 
 
 def test_index_sort_buttons_inherit_the_heading_style() -> None:
@@ -53,7 +48,11 @@ def test_index_sort_buttons_have_an_accent_focus_outline() -> None:
 
 
 def test_pages_have_a_layout_for_a_phone() -> None:
-    for page in (TestClient(app).get("/login").text, (_PUBLIC / "index.html").read_text("utf-8")):
+    login = TestClient(app).get("/login").text
+    for page in (login, (_PUBLIC / "index.html").read_text("utf-8")):
         assert '<meta name="viewport" content="width=device-width, initial-scale=1">' in page
+    for styles in (login, _STYLES, render_markdown(b"", "")):  # "Desktop site" ignores that tag
+        assert re.search(r"max-device-width: ?600px.*zoom: ?2\.4", styles)
+    assert not re.search(r"\dvh(?! ?/ ?var\(--zoom)", _STYLES + login), "a vh the zoom enlarges"
     narrow = _STYLES.partition("@media (max-width")[2]
     assert all(part in narrow for part in (".docs-table", ".version-row", ".docchrome"))
