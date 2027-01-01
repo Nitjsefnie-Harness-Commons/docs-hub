@@ -23,28 +23,27 @@ def test_login_labels_name_their_inputs(label: str, name: str) -> None:
     assert f' id="{target[1]}"' in field, f"{label} input needs the id its label names"
 
 
+def _declarations(selector: str) -> dict[str, str]:
+    rule, = re.findall(rf"^{re.escape(selector)}\s*\{{([^}}]+)\}}", _STYLES, re.M)
+    return dict(re.findall(r"([\w-]+):\s*([^;]+);", rule))
+
+
 def test_index_sort_buttons_inherit_the_heading_style() -> None:
-    rules = re.findall(r"^\.docs-table thead th button\s*\{([^}]+)\}", _STYLES, re.M)
-    assert len(rules) == 1
-    declarations = dict(re.findall(r"([\w-]+):\s*([^;]+);", rules[0]))
-    expected = {
+    declarations = _declarations(".docs-table thead th button")
+    assert declarations == declarations | {
         "background": "transparent", "border": "0", "padding": "10px var(--row-pad-x)",
         "font": "inherit", "color": "inherit", "width": "100%",
         "text-align": "inherit", "cursor": "pointer", "display": "block",
     }
-    assert {name: declarations.get(name) for name in expected} == expected
-    heading = re.search(r"^\.docs-table thead th\s*\{([^}]+)\}", _STYLES, re.M)
-    assert heading is not None
-    heading_declarations = dict(re.findall(r"([\w-]+):\s*([^;]+);", heading[1]))
-    assert heading_declarations.get("padding") == "0"
+    assert _declarations(".docs-table thead th")["padding"] == "0"
 
 
-def test_index_sort_buttons_have_an_accent_focus_outline() -> None:
-    rules = re.findall(r"^\.docs-table thead th button:focus-visible\s*\{([^}]+)\}",
-                       _STYLES, re.M)
-    assert len(rules) == 1, "sort buttons need a visible keyboard focus rule"
-    declarations = dict(re.findall(r"([\w-]+):\s*([^;]+);", rules[0]))
-    assert declarations.get("outline") == "2px solid var(--accent)"
+def test_the_focus_is_in_sight() -> None:
+    sort_button = _declarations(".docs-table thead th button:focus-visible")
+    assert sort_button["outline"] == "2px solid var(--accent)"
+    # High contrast draws an outline in its own colour and drops a shadow.
+    assert _declarations(".filterbar .field:focus-within")["outline"] == "2px solid transparent"
+    assert "scroll-padding-top" in _declarations("html"), "the top bar covers what scrolls up"
 
 
 def test_pages_have_a_layout_for_a_phone() -> None:

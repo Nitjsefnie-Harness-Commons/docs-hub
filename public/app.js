@@ -6,7 +6,8 @@
 //   #/d/<slug>/versions → version history
 
 /* global fmtBytes, age, countdown, refreshAges, absTime, esc, formatChip, visitMeta */
-/* global apiSlug, fetchJSON, apiFetch, showSignIn, signedOut, FILTER, setSort, applyFilters, keepFocus */
+/* global apiSlug, fetchJSON, apiFetch, showSignIn, signedOut, FILTER, setSort, applyFilters */
+/* global keepFocus, say, arrive */
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -67,16 +68,14 @@ function uniq(arr) { return [...new Set(arr)]; }
 
 function renderTopbar(opts = {}) {
   const crumbs = opts.crumbs || [];
-  const crumbHtml = crumbs.length
-    ? crumbs
-        .map((c, i) => {
-          const piece = c.href
-            ? `<a href="${esc(c.href)}">${esc(c.label)}</a>`
-            : `<span class="here">${esc(c.label)}</span>`;
-          return (i ? '<span class="sep">/</span>' : '') + piece;
-        })
-        .join('')
-    : '';
+  const crumbHtml = crumbs
+    .map((c, i) => {
+      const piece = c.href
+        ? `<a href="${esc(c.href)}">${esc(c.label)}</a>`
+        : `<span class="here">${esc(c.label)}</span>`;
+      return (i ? '<span class="sep">/</span>' : '') + piece;
+    })
+    .join('');
   const who = esc(_whoami && _whoami.user_id != null ? _whoami.user_id : '—');
   return `
     <header class="topbar">
@@ -206,30 +205,30 @@ function renderIndex() {
 }
 
 function wireIndex() {
-  $('#f-q')?.addEventListener('input', (e) => { FILTER.q = e.target.value; render(); });
-  $('#f-project')?.addEventListener('change', (e) => { FILTER.project = e.target.value; render(); });
-  $('#f-agent')?.addEventListener('change', (e) => { FILTER.agent = e.target.value; render(); });
-  $('#f-tag')?.addEventListener('change', (e) => { FILTER.tag = e.target.value; render(); });
+  $('#f-q')?.addEventListener('input', (e) => filterBy({ q: e.target.value }));
+  $('#f-project')?.addEventListener('change', (e) => filterBy({ project: e.target.value }));
+  $('#f-agent')?.addEventListener('change', (e) => filterBy({ agent: e.target.value }));
+  $('#f-tag')?.addEventListener('change', (e) => filterBy({ tag: e.target.value }));
   wireDocsTable();
+}
+
+function filterBy(change) {
+  Object.assign(FILTER, change);
+  render();
+  say(`${applyFilters(_docs).length} of ${_docs.length} docs`, 700);   // once the typing pauses
 }
 
 function wireDocsTable() {
   $$('button[data-sort]').forEach((button) =>
-    button.addEventListener('click', () => {
-      setSort(button.dataset.sort);
-      render();
-    }),
+    button.addEventListener('click', () => { setSort(button.dataset.sort); render(); }),
   );
   $$('.docs-table .tag[data-tag]').forEach((el) =>
-    el.addEventListener('click', () => {
-      FILTER.tag = FILTER.tag === el.dataset.tag ? '' : el.dataset.tag;
-      render();
-    }),
+    el.addEventListener('click', () => filterBy({ tag: FILTER.tag === el.dataset.tag ? '' : el.dataset.tag })),
   );
   $('#clear-filters')?.addEventListener('click', (e) => {
     e.preventDefault();
-    Object.assign(FILTER, { q: '', project: '', agent: '', tag: '' });
-    render();
+    $('#f-q').focus();   // the link goes with the empty result
+    filterBy({ q: '', project: '', agent: '', tag: '' });
   });
 }
 
@@ -269,7 +268,7 @@ function renderDocViewer(slug, requestedVersion) {
       <div class="docchrome">
         <div class="left">
           <div class="title-row">
-            <div class="title">${esc(doc.title)}</div>
+            <h1 class="title" id="title" tabindex="-1">${esc(doc.title)}</h1>
             <div class="vtag ${isStale ? 'stale stale-warn' : ''}">v${v.version}</div>
           </div>
           <div class="meta">
@@ -288,9 +287,9 @@ function renderDocViewer(slug, requestedVersion) {
         </div>
         <div class="actions">
           <div class="nav-arrows">
-            <button ${older ? `onclick="location.hash='#/d/${esc(slug)}/v${older.version}'"` : 'disabled'} title="older version">←</button>
-            <span class="which">v${v.version} / v${latest}</span>
-            <button ${newer ? `onclick="location.hash='#/d/${esc(slug)}/v${newer.version}'"` : 'disabled'} title="newer version">→</button>
+            <button ${older ? `onclick="location.hash='#/d/${esc(slug)}/v${older.version}'"` : 'aria-disabled="true"'} title="older version">←</button>
+            <span class="which" title="version ${v.version} of ${latest}">v${v.version} / v${latest}</span>
+            <button ${newer ? `onclick="location.hash='#/d/${esc(slug)}/v${newer.version}'"` : 'aria-disabled="true"'} title="newer version">→</button>
           </div>
           ${isStale ? `<a class="btn accent" href="#/d/${esc(slug)}">latest →</a>` : ''}
           <a class="btn" href="#/d/${esc(slug)}/versions">log <span class="kbd">L</span></a>
@@ -325,8 +324,8 @@ function wireDocViewer(slug) {
   $('#toggle-public')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     const doc = findDoc(slug);
-    if (!doc) return;
-    btn.disabled = true;
+    if (!doc || btn.ariaDisabled) return;
+    btn.ariaDisabled = 'true';   // `disabled` would drop the focus
     try {
       const r = await apiFetch('/api/doc/' + apiSlug(slug) + '/public', {
         method: 'POST',
@@ -336,10 +335,11 @@ function wireDocViewer(slug) {
       if (r.ok) {
         await loadDocs(true);   // drop the stale flag from the cached list
         render();
+        say(findDoc(slug)?.public ? 'public, anyone can read it without signing in' : 'private');
       }
       showSignIn();
     } finally {
-      btn.disabled = false;
+      btn.ariaDisabled = null;
     }
   });
   // After the session ends the frame gets the sign-in page, which cannot sign in from there.
@@ -383,7 +383,7 @@ function renderVersions(slug) {
         <div class="size tnum">${fmtBytes(v.byte_size)}</div>
         <div class="sha tnum">${esc(v.sha256.slice(0, 8))}</div>
         <div class="actions">
-          <button class="render-btn">render →</button>
+          <button class="render-btn" aria-label="render v${v.version}">render →</button>
         </div>
       </div>
     `,
@@ -395,7 +395,7 @@ function renderVersions(slug) {
     <main class="main">
       <div class="version-head">
         <div>
-          <h1>${esc(doc.title)}</h1>
+          <h1 id="title" tabindex="-1">${esc(doc.title)}</h1>
           <div class="sub"><span class="prompt">›</span>${esc(slug)} · ${versions.length} version${versions.length === 1 ? '' : 's'}</div>
         </div>
         <div class="version-actions">
@@ -409,9 +409,7 @@ function renderVersions(slug) {
 }
 
 function wireVersions() {
-  $$('.version-row').forEach((row) =>
-    row.addEventListener('click', () => { location.hash = row.dataset.href; }),
-  );
+  for (const row of $$('.version-row')) row.addEventListener('click', () => { location.hash = row.dataset.href; });
 }
 
 function renderNotFound(path) {
@@ -421,7 +419,7 @@ function renderNotFound(path) {
       <div>
         <div class="code">4<span class="slash">/</span>4</div>
         <div class="path"><span class="prompt">›</span>${esc(path || location.hash.slice(1) || '/')}</div>
-        <h2>No artifact under that slug.</h2>
+        <h2 id="title" tabindex="-1">No artifact under that slug.</h2>
         <p>The slug doesn't resolve to any published document, or that specific version doesn't exist yet. Re-publish from the agent CLI, or pick a different slug from the index.</p>
         <div class="actions">
           <a class="btn accent" href="#/">← back to index</a>
@@ -437,7 +435,7 @@ function renderError(err) {
     <div class="notfound">
       <div>
         <div class="code">5<span class="slash">/</span>0<span class="slash">/</span>0</div>
-        <h2>Couldn't load from the server.</h2>
+        <h2 id="title" tabindex="-1">Couldn't load from the server.</h2>
         <p>${esc(String((err && err.message) || err))}</p>
         <div class="actions">
           <a class="btn accent" href="#/">← back to index</a>
@@ -536,6 +534,7 @@ async function render() {
   if (mine !== _renders) return;   // the reader went on while this one loaded
   keepFocus(() => { root.innerHTML = html; });
   showSignIn();
+  if (!signedOut) arrive(route.name + '|' + route.slug, $('.which')?.title || '');
   switch (route.name) {
     case 'index':    wireIndex(); break;
     case 'versions': wireVersions(); break;
