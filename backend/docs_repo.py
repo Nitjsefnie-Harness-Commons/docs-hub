@@ -58,14 +58,15 @@ def _cleanup_failed_version(slug: str, version: int, ext: str, cause: BaseExcept
                    str(e).replace("\r", "").replace("\n", ""))
 
 
-def publish(slug: str, title: str, tags: list[str], project: str | None,
+def publish(slug: str, title: str, tags: list[str] | None, project: str | None,
             posted_by: str, html: bytes,
             ttl_seconds: int | None = None, fmt: str = "html") -> dict:
     # `html` holds the raw bytes in whichever format `fmt` names; the name is
     # kept so callers and stored dict keys stay put. Each publish restates the
     # expiry (not sticky). An expired slug is purged first and restarts at v1;
     # if its old files cannot be removed, OSError fails the request and the
-    # expired row stays for retry.
+    # expired row stays for retry. Tags or a project of None keep what the
+    # document has; [] and "" clear them.
     if not storage.is_valid_slug(slug):
         raise ValueError(f"invalid slug: {slug!r}")
     if fmt not in FORMATS:
@@ -87,21 +88,23 @@ def publish(slug: str, title: str, tags: list[str], project: str | None,
                            blob_dir.replace("\r", "").replace("\n", ""),
                            str(e).replace("\r", "").replace("\n", ""))
                 raise
-        row = c.execute("SELECT id, latest_version FROM docs WHERE slug=%s",
+        row = c.execute("SELECT id, latest_version, tags, project FROM docs WHERE slug=%s",
                         (slug,)).fetchone()
         if row is None:
             inserted = c.execute(
                 "INSERT INTO docs (slug, title, tags, project, latest_version) "
                 "VALUES (%s,%s,%s,%s,0) RETURNING id",
-                (slug, title, tags, project),
+                (slug, title, tags or [], project or None),
             ).fetchone()
             if inserted is None:
                 raise RuntimeError("INSERT ... RETURNING id yielded no row")
             doc_id = inserted[0]
             version = 1
         else:
-            doc_id, latest = row
+            doc_id, latest, old_tags, old_project = row
             version = latest + 1
+            tags = old_tags if tags is None else tags
+            project = old_project if project is None else project
         ext = "md" if fmt == "markdown" else "html"
         # The file leads the row; unlink before commit, whose failure may leave a durable row.
         try:
@@ -116,7 +119,7 @@ def publish(slug: str, title: str, tags: list[str], project: str | None,
                 "UPDATE docs SET latest_version=%s, title=%s, tags=%s, project=%s, "
                 "updated_at=now(), expires_at=now() + make_interval(secs => %s) "
                 "WHERE id=%s RETURNING expires_at",
-                (version, title, tags, project, ttl_seconds, doc_id),
+                (version, title, tags or [], project or None, ttl_seconds, doc_id),
             ).fetchone()
             if updated is None:
                 raise RuntimeError(
@@ -237,7 +240,7 @@ def list_docs(project: str | None = None, agent: str | None = None) -> list[dict
 
 def find_docs(filters: dict) -> list[dict]:
     sql = (
-        "SELECT d.slug, d.title, d.latest_version "
+        "SELECT d.slug, d.title, d.latest_version, d.updated_at "
         "FROM docs d JOIN doc_versions v "
         "ON v.doc_id=d.id AND v.version=d.latest_version"
     )
@@ -268,8 +271,14 @@ def find_docs(filters: dict) -> list[dict]:
     sql += " WHERE " + " AND ".join(clauses)
     sql += " ORDER BY d.updated_at DESC"
     with db.docs_conn() as c:
-        rows = c.execute(sql, params).fetchall()
-    return [{"slug": r[0], "title": r[1], "latest_version": r[2]} for r in rows]
+        try:
+            rows = c.execute(sql, params).fetchall()
+        except (psycopg.errors.InvalidDatetimeFormat, psycopg.errors.DatetimeFieldOverflow,
+                psycopg.errors.InvalidParameterValue) as e:
+            raise ValueError("updated_before and updated_after take a date or time such as "
+                             "2026-01-31 or 2026-01-31T12:00:00Z") from e
+    return [{"slug": r[0], "title": r[1], "latest_version": r[2], "updated_at": r[3]}
+            for r in rows]
 
 
 def delete_docs(slugs: list[str]) -> tuple[int, list[str]]:

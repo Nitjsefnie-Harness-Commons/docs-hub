@@ -235,7 +235,7 @@ def test_find_docs_and_combines():
 def test_find_docs_shape():
     docs_repo.publish("a/one", "Alpha One", [], "alpha", "analyst", b"<h1>1</h1>")
     d = docs_repo.find_docs({"project": "alpha"})[0]
-    assert set(d) == {"slug", "title", "latest_version"}
+    assert set(d) == {"slug", "title", "latest_version", "updated_at"}
 
 
 def test_delete_docs_removes_rows_versions_blobs():

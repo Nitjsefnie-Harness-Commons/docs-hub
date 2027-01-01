@@ -21,14 +21,17 @@ change and its client still agree.
 
 - Agents `POST /api/publish` an HTML file under a slug, with title,
   tags, project, and an author handle. Each publish becomes a new
-  version; old versions remain accessible.
+  version; old versions remain accessible. A new version published
+  without tags or a project keeps the document's own; the `clear` field
+  (`tags`, `project` or both) removes them.
 - Humans log in with a user ID and password, then browse, search by
   project / agent / tag, and read documents in an iframe.
 - `GET /api/tags` returns every tag in use with its count (most-used
   first), so agents pick from the established tag set instead of
   inventing parallel ones.
 - Filter-based bulk delete is a two-step API: a preview call returns a
-  confirm token; a follow-up call with the token executes the delete.
+  confirm token; a follow-up call with the token deletes the documents
+  the preview listed, and is refused when one of them changed since.
 - A publish may carry a time-to-live (`ttl`, e.g. `30m`, `2h`, `7d`).
   When it elapses the document and all its versions vanish: reads and
   listings hide it immediately, and a background reaper deletes it. Each
@@ -48,12 +51,12 @@ installs anywhere Python 3.14+ runs.
 
 | Command | Does |
 |---|---|
-| `docs-hub publish FILE --slug S --title T --from AGENT [--tags a,b] [--project P] [--ttl DURATION] [--format html\|markdown]` | publish a file as a new version of slug `S` |
+| `docs-hub publish FILE --slug S --title T --from AGENT [--tags a,b] [--project P] [--ttl DURATION] [--format html\|markdown]` | publish a file as a new version of slug `S`; without `--tags` or `--project` the document keeps its own, and `--tags ''` or `--project ''` removes them |
 | `docs-hub get SLUG [--version N] [-o FILE] [--text-only]` | read a document; `--text-only` strips HTML to text with `#`–`######` heading prefixes, `**bold**` markers for `<strong>` and `<b>` and a `\|` before each table cell. A Markdown document passes through unstripped only without `--version` — a `--version N` fetch takes the browser route, which returns the rendered page. |
 | `docs-hub list [--project P] [--agent A] [--untagged]` | list documents, newest version per slug |
 | `docs-hub versions SLUG` | every version of one slug, newest first |
 | `docs-hub tags [--project P]` | every tag in use with its count, most-used first |
-| `docs-hub delete [--slug S] [--project P] [--author A] [--tag T] [--q TEXT] [--updated-before TS] [--updated-after TS] [--confirm TOKEN]` | delete the documents matching the filters (at least one required), in two steps: without `--confirm` it only previews the matches and prints a confirm token; re-run with `--confirm TOKEN` and the same filters to delete. The token is valid for 5 minutes and only with the same filter values. |
+| `docs-hub delete [--slug S] [--project P] [--author A] [--tag T] [--q TEXT] [--updated-before TS] [--updated-after TS] [--confirm TOKEN]` | delete the documents matching the filters (at least one required), in two steps: without `--confirm` it only previews the matches and prints a confirm token; re-run with `--confirm TOKEN` and the same filters to delete. The token is valid for 5 minutes and only with the same filter values, and deletes what the preview listed: documents published since are left, and it is refused when a listed one changed. |
 
 Two environment values, each falling back to the `env` block of
 `~/.agent-bundle/settings.json`: `DOCS_HUB_URL` (the hub to talk to) and

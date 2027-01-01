@@ -103,92 +103,45 @@ def _pull(repo: Path, base: str, head: str) -> subprocess.CompletedProcess:
     return _run(repo, "--base", base, "--head", head, "--event", "pull_request")
 
 
-def test_a_declared_raise_on_a_budget_only_commit_passes(tmp_path: Path) -> None:
-    repo, base = _seeded(tmp_path)
-    head = _commit(repo, _declared_raise_message('workloads["w.pub"]', 100, 300),
-                   **{BUDGET: json.dumps(_budget({"w.pub": 300, "w.list": 200}))})
-    done = _pull(repo, base, head)
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert "not relaxed" in done.stdout
-
-
-def test_a_raise_without_a_declaration_fails(tmp_path: Path) -> None:
-    repo, base = _seeded(tmp_path)
-    head = _commit(repo, "raise without saying so",
-                   **{BUDGET: json.dumps(_budget({"w.pub": 300, "w.list": 200}))})
-    done = _pull(repo, base, head)
-    assert done.returncode == 1
-    assert 'workloads["w.pub"]' in done.stdout
-    assert "raised; it may only fall" in done.stdout
-
-
-def test_a_declaration_on_an_impure_commit_is_not_consumable(tmp_path: Path) -> None:
-    repo, base = _seeded(tmp_path)
-    head = _commit(repo, _declared_raise_message('workloads["w.pub"]', 100, 300),
-                   **{CODE: "print(2)\n"},
-                   **{BUDGET: json.dumps(_budget({"w.pub": 300, "w.list": 200}))})
-    done = _pull(repo, base, head)
-    assert done.returncode == 1
-    assert "carries declaration lines but also touches src/app.py" in done.stdout
-    assert "raised; it may only fall" in done.stdout
-
-
-def test_a_duplicate_declaration_fails(tmp_path: Path) -> None:
-    repo, base = _seeded(tmp_path)
-    line = _decl('workloads["w.pub"]', 100, 300)
-    message = f"raise\n\n{line}\n{line}\n"
-    head = _commit(repo, message, **{BUDGET: json.dumps(_budget({"w.pub": 300, "w.list": 200}))})
-    done = _pull(repo, base, head)
-    assert done.returncode == 1
-    assert "does not match a raise in this diff" in done.stdout
-
-
-@pytest.mark.parametrize("line", [
-    'Budget-Raise: .github/speed-budget.json workloads["w.pub"] 100 ->',
-    "Budget-Raise: .github/speed-budget.json",
-    f"Budget-Raise: {BUDGET} tolerance_pct 1.0 -> NaN",
-    f'Budget-Raise: {BUDGET} toolchain.python "x" -> 1',
-    f'Budget-Raise: {BUDGET} toolchain.python "x" -> []',
-    f'Budget-Raise: {BUDGET} toolchain.python {{}} -> "x"',
-])
-def test_a_malformed_declaration_line_fails(tmp_path: Path, line: str) -> None:
-    repo, base = _seeded(tmp_path)
-    head = _commit(repo, f"raise\n\n{line}\n",
-                   **{BUDGET: json.dumps(_budget({"w.pub": 300, "w.list": 200},
-                                                 tolerance=5.0))})
-    done = _pull(repo, base, head)
-    assert done.returncode == 1
-    assert "does not parse" in done.stdout
-
-
-def test_a_declaration_whose_value_mismatches_the_diff_fails(tmp_path: Path) -> None:
-    repo, base = _seeded(tmp_path)
-    head = _commit(repo, _declared_raise_message('workloads["w.pub"]', 100, 250),
-                   **{BUDGET: json.dumps(_budget({"w.pub": 300, "w.list": 200}))})
-    done = _pull(repo, base, head)
-    assert done.returncode == 1
-    assert "declaration 100 -> 250 does not match" in done.stdout
-
-
-def test_a_declared_tolerance_raise_passes(tmp_path: Path) -> None:
-    repo, base = _seeded(tmp_path)
-    head = _commit(repo, _declared_raise_message("tolerance_pct", "1.0", "5.0"),
-                   **{BUDGET: json.dumps(_budget({"w.pub": 100, "w.list": 200},
-                                                 tolerance=5.0))})
-    done = _pull(repo, base, head)
-    assert done.returncode == 0, done.stdout + done.stderr
+_PUB = 'workloads["w.pub"]'
+_RAISED = _doc({"w.pub": 300, "w.list": 200})
+_RAISE = _declared_raise_message(_PUB, 100, 300)
+_MALFORMED = (
+    f"{_PUB} 100 ->", "", "tolerance_pct 1.0 -> NaN", 'toolchain.python "x" -> 1',
+    'toolchain.python "x" -> []', 'toolchain.python {} -> "x"')
 
 
 @pytest.mark.parametrize("message, files, code, needles", [
-    ("relock", _doc(chain=CHAIN_B), 1, []),
-    ("relock while touching code", {CODE: "print(2)\n", **_doc(chain=CHAIN_B)}, 1,
-     ["toolchain.lock_sha256", "without a budget-only commit"]),
-    ("delete the budget", {BUDGET: None}, 1, ["was deleted"]),
-    ("bump the schema", _doc(schema=2), 1, ["schema_version changed"]),
-    ("tighten", _doc({"w.pub": 50, "w.list": 200}), 0, []),
-    ("reshape the workloads", _doc({"w.pub": 100, "w3": 300}), 0, []),
-], ids=["undeclared-toolchain", "mixed-toolchain", "deleted", "schema-version",
-        "lowered-count", "added-and-removed-workloads"])
+    pytest.param(_RAISE, _RAISED, 0, ["not relaxed"], id="declared"),
+    pytest.param("raise", _RAISED, 1, [_PUB, "raised; it may only fall"], id="undeclared"),
+    pytest.param(_RAISE, {CODE: "print(2)\n", **_RAISED}, 1,
+                 ["carries declaration lines but also touches src/app.py",
+                  "raised; it may only fall"], id="impure-declaration"),
+    pytest.param(_RAISE + _decl(_PUB, 100, 300), _RAISED, 1,
+                 ["does not match a raise in this diff"], id="duplicate-declaration"),
+    pytest.param(_declared_raise_message(_PUB, 100, 250), _RAISED, 1,
+                 ["declaration 100 -> 250 does not match"], id="mismatched-value"),
+    pytest.param(_RAISE, _doc({"w.pub": 50, "w.list": 200}), 1,
+                 ["does not match a raise in this diff"], id="leftover-declaration"),
+    pytest.param("tighten\n\nBudget-Raise: .github/other.json k 1 -> 2\n",
+                 _doc({"w.pub": 100, "w.list": 150}), 1, ["not declarable"], id="other-document"),
+    pytest.param(_declared_raise_message("tolerance_pct", "1.0", "5.0"), _doc(tolerance=5.0),
+                 0, [], id="declared-tolerance"),
+    *(pytest.param(f"raise\n\nBudget-Raise: {BUDGET} {rest}".rstrip() + "\n",
+                   _doc({"w.pub": 300, "w.list": 200}, tolerance=5.0), 1, ["does not parse"],
+                   id=f"malformed-{index}") for index, rest in enumerate(_MALFORMED)),
+    *(pytest.param("poison one count", _doc({"w.pub": value, "w.list": 200}), 1,
+                   ["not a finite number"], id=f"count-{value}")
+      for value in (True, float("inf"), float("nan"))),
+    pytest.param("relock", _doc(chain=CHAIN_B), 1, [], id="undeclared-toolchain"),
+    pytest.param("relock while touching code", {CODE: "print(2)\n", **_doc(chain=CHAIN_B)}, 1,
+                 ["toolchain.lock_sha256", "without a budget-only commit"], id="mixed-toolchain"),
+    pytest.param("delete the budget", {BUDGET: None}, 1, ["was deleted"], id="deleted"),
+    pytest.param("bump the schema", _doc(schema=2), 1, ["schema_version changed"], id="schema"),
+    pytest.param("tighten", _doc({"w.pub": 50, "w.list": 200}), 0, [], id="lowered-count"),
+    pytest.param("reshape the workloads", _doc({"w.pub": 100, "w3": 300}), 0, [],
+                 id="added-and-removed-workloads"),
+])
 def test_a_one_commit_budget_change_is_judged(
         tmp_path: Path, message: str, files: dict, code: int, needles: list[str]) -> None:
     repo, base = _seeded(tmp_path)
@@ -239,24 +192,6 @@ def test_a_shallow_clone_refuses(tmp_path: Path) -> None:
     assert "shallow" in done.stderr
 
 
-def test_a_declaration_naming_another_document_fails(tmp_path: Path) -> None:
-    repo, base = _seeded(tmp_path)
-    message = "tighten\n\nBudget-Raise: .github/other.json k 1 -> 2\n"
-    head = _commit(repo, message, **{BUDGET: json.dumps(_budget({"w.pub": 100, "w.list": 150}))})
-    done = _pull(repo, base, head)
-    assert done.returncode == 1
-    assert "not declarable" in done.stdout
-
-
-def test_a_declaration_for_a_key_that_did_not_rise_is_a_leftover(tmp_path: Path) -> None:
-    repo, base = _seeded(tmp_path)
-    head = _commit(repo, _declared_raise_message('workloads["w.pub"]', 100, 300),
-                   **{BUDGET: json.dumps(_budget({"w.pub": 50, "w.list": 200}))})
-    done = _pull(repo, base, head)
-    assert done.returncode == 1
-    assert "does not match a raise in this diff" in done.stdout
-
-
 def test_a_pure_declaration_cannot_authorize_a_mixed_workload_raise(tmp_path: Path) -> None:
     repo, base = _seeded(tmp_path)
     _commit(repo, "raise while touching code", **{CODE: "print(2)\n"},
@@ -266,17 +201,6 @@ def test_a_pure_declaration_cannot_authorize_a_mixed_workload_raise(tmp_path: Pa
     done = _pull(repo, base, head)
     assert done.returncode == 1, done.stdout + done.stderr
     assert "without a budget-only commit" in done.stdout
-
-
-@pytest.mark.parametrize("literal", ["true", "Infinity", "NaN"])
-def test_a_non_finite_or_boolean_budget_value_fails(tmp_path: Path, literal: str) -> None:
-    repo, base = _seeded(tmp_path)
-    poisoned = json.dumps(_budget({"w.pub": 100, "w.list": 200})).replace(
-        '"w.pub": 100', f'"w.pub": {literal}')
-    head = _commit(repo, "poison one count", **{BUDGET: poisoned})
-    done = _pull(repo, base, head)
-    assert done.returncode == 1
-    assert "not a finite number" in done.stdout
 
 
 def test_a_same_equality_boolean_budget_value_fails(tmp_path: Path) -> None:

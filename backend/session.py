@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import os
 import re
 import secrets
@@ -111,25 +112,33 @@ def _canonical_filters(filters: dict) -> str:
     return "&".join(f"{k}={v}" for k, v in items)
 
 
-def make_delete_token(filters: dict) -> str:
+def _updated_us(doc: dict) -> int:
+    return round(doc["updated_at"].timestamp() * 1_000_000)
+
+
+def _delete_signature(issued_at: int, newest: int, filters: dict, docs: list[dict]) -> str:
+    listed = json.dumps(sorted([d["slug"], d["latest_version"]] for d in docs))
+    payload = f"{issued_at}.{newest}.{listed}.{_canonical_filters(filters)}"
+    return hmac.new(_secret(), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def make_delete_token(filters: dict, docs: list[dict]) -> str:
     issued_at = int(time.time())
-    payload = f"{issued_at}.{_canonical_filters(filters)}"
-    sig = hmac.new(_secret(), payload.encode("utf-8"), hashlib.sha256).hexdigest()
-    return f"{issued_at}.{sig}"
+    newest = max(map(_updated_us, docs), default=0)
+    return f"{issued_at}.{newest}.{_delete_signature(issued_at, newest, filters, docs)}"
 
 
-def verify_delete_token(token: str, filters: dict) -> bool:
-    parts = token.split(".")
-    if len(parts) != 2:
-        return False
-    raw_ts, sig = parts
+def confirmed_docs(token: str, filters: dict, matched: list[dict]) -> list[dict] | None:
+    """The documents the token's preview listed, or None when the token does not
+    hold or one of them changed. `matched` is what the filters match now; what
+    was published after the newest listed document is left out."""
     try:
-        issued_at = int(raw_ts)
+        issued_at, newest = map(int, token.split(".")[:2])
     except ValueError:
-        return False
+        return None
     now = int(time.time())
     if issued_at > now + 60 or now - issued_at > DELETE_TOKEN_TTL:
-        return False
-    payload = f"{issued_at}.{_canonical_filters(filters)}"
-    expected = hmac.new(_secret(), payload.encode("utf-8"), hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, sig)
+        return None
+    listed = [d for d in matched if _updated_us(d) <= newest]
+    expected = f"{issued_at}.{newest}.{_delete_signature(issued_at, newest, filters, listed)}"
+    return listed if hmac.compare_digest(expected.encode(), token.encode()) else None
