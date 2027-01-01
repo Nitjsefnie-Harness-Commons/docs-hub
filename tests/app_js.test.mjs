@@ -2,6 +2,7 @@
 // /api/whoami and /api/list stubbed, and checks the index route renders.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { JSDOM, requestInterceptor } from 'jsdom';
 
@@ -159,6 +160,32 @@ for (const [name, act] of [
     assert.equal(document.getElementById('artifact'), frame, 'the document stays');
   });
 }
+
+test('the viewer links to the document on its own, where all of it prints', async (t) => {
+  const dom = await loadPage('#/d/plans/q4');
+  t.after(() => dom.window.close());
+  assert.ok(dom.window.document.querySelector('.docchrome a[href="/d/plans/q4/v2"]'));
+});
+
+test('a link in a framed document leaves the frame unless it stays in the document', async (t) => {
+  const script = await readFile(new URL('../public/frame-links.js', import.meta.url), 'utf8');
+  const targetAfterClick = (link, head = '') => {
+    const { window } = new JSDOM(`${head}<p>${link}</p><script>${script}</script>`,
+      { url: 'https://hub.test/d/a/v1', runScripts: 'dangerously' });
+    t.after(() => window.close());
+    window.document.addEventListener('click', (e) => e.preventDefault());
+    window.document.querySelector('p > *').click();
+    return window.document.querySelector('p > *').getAttribute('target');
+  };
+  for (const href of ['https://example.com/', '/d/b', 'mailto:a@example.com']) {
+    assert.equal(targetAfterClick(`<a href="${href}">x</a>`), '_top', href);
+  }
+  for (const link of ['<a href="#part">x</a>', '<a href="/f" download>x</a>', '<a href="javascript:0">x</a>', '<b>x</b>']) {
+    assert.equal(targetAfterClick(link), null, link);
+  }
+  assert.equal(targetAfterClick('<a href="/d/b" target="_blank">x</a>'), '_blank');
+  assert.equal(targetAfterClick('<a href="/d/b">x</a>', '<base target="_blank">'), null);
+});
 
 test('a poll tick refreshes the index when only the visit figures changed', async (t) => {
   const api = structuredClone(API);

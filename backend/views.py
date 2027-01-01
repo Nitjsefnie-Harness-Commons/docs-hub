@@ -12,9 +12,12 @@ from backend.workers import run_db
 
 router = APIRouter()
 
-ARTIFACT_CSP = "sandbox allow-scripts allow-modals allow-downloads"
+# The frame in public/app.js has the same flags.
+ARTIFACT_CSP = ("sandbox allow-scripts allow-modals allow-downloads allow-popups "
+                "allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation")
 
 _PUBLIC_DIR = Path(__file__).resolve().parent.parent / "public"
+_FRAME_LINKS = b"\n<script>\n" + (_PUBLIC_DIR / "frame-links.js").read_bytes() + b"</script>\n"
 
 
 @router.get("/")
@@ -28,13 +31,15 @@ async def index() -> HTMLResponse:
     return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
 
-def _serve(slug: str, doc: dict) -> HTMLResponse:
+def _serve(request: Request, slug: str, doc: dict) -> HTMLResponse:
     # The CSP sandbox strips the trusted HTML's authority to act with the
     # viewer's session while still allowing scripts.
     headers = {"Content-Security-Policy": ARTIFACT_CSP}
     body = doc["html"]
     if doc["format"] == "markdown":
-        body = render.render_markdown(body, doc["title"])
+        body = render.render_markdown(body, doc["title"]).encode()
+    if request.headers.get("sec-fetch-dest") == "iframe":
+        body = bytes(body) + _FRAME_LINKS
     resp = HTMLResponse(body, headers=headers)
     docs_repo.record_visit(slug, doc["doc_id"], doc["version"])
     return resp
@@ -49,11 +54,11 @@ register_url_convertor("int10", _Int10Convertor())
 
 
 @router.get("/d/{slug:path}/v{version:int10}")
-async def render_version(slug: str, version: int) -> Response:
+async def render_version(request: Request, slug: str, version: int) -> Response:
     doc = await run_db(docs_repo.get_version, slug, version)
     if doc is None:
         return Response("Not found", status_code=404, media_type="text/plain")
-    return await run_db(_serve, slug, doc)
+    return await run_db(_serve, request, slug, doc)
 
 
 @router.get("/d/{slug:path}")
@@ -61,7 +66,7 @@ async def render_latest(request: Request, slug: str) -> Response:
     doc = await run_db(docs_repo.get_latest, slug)
     if doc is None:
         return Response("Not found", status_code=404, media_type="text/plain")
-    resp = await run_db(_serve, slug, doc)
+    resp = await run_db(_serve, request, slug, doc)
     if getattr(request.state, "principal", None) == "anonymous":
         # body may be a memoryview.
         resp.body = privacy.inject_link(bytes(resp.body))

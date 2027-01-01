@@ -333,36 +333,42 @@ def test_publish_sends_empty_strings_for_the_optional_fields(tmp_path, monkeypat
     assert b'name="project"\r\n\r\n\r\n' in data
 
 
-def test_publish_reports_a_non_json_error_body(tmp_path, monkeypatch, capsys):
-    # Cloudflare 502: an HTML error page, not JSON.
-    tr = _Transport((502, b"<html><body>Bad gateway</body></html>"))
-    rc = _main(monkeypatch, tr, "publish", _doc(tmp_path), "--slug", "a",
-               "--title", "T", "--from", "analyst")
-    assert rc == 1
-    err = capsys.readouterr().err
-    assert err.startswith("ERROR: HTTP 502: non-JSON response: <html>")
+_PUBLISHED = f"published a/b v1 -> {_DEAD_URL}/d/a/b"
+_EXPIRY = "2026-09-14T12:00:00+00:00"
+_NOT_JSON = "ERROR: HTTP 502: non-JSON response: "
 
 
-def test_publish_truncates_a_long_non_json_body_to_200_bytes(tmp_path, monkeypatch, capsys):
-    tr = _Transport((500, b"x" * 5000))
-    assert _main(monkeypatch, tr, "publish", _doc(tmp_path), "--slug", "a",
+# The server decides the format and the expiry, so both are read from its answer. One that
+# predates a field leaves it out: a publish with --ttl is then permanent, which is a warning.
+@pytest.mark.parametrize("ttl, fields, out", [
+    ((), {}, _PUBLISHED), ((), {"expires_at": None}, _PUBLISHED),
+    ((), {"format": "html"}, _PUBLISHED),
+    (("--ttl", "1h"), {"expires_at": _EXPIRY}, f"{_PUBLISHED} (expires {_EXPIRY})"),
+    ((), {"format": "markdown"}, f"{_PUBLISHED} [markdown]"),
+    (("--ttl", "1h"), {"expires_at": _EXPIRY, "format": "markdown"},
+     f"{_PUBLISHED} (expires {_EXPIRY}) [markdown]"),
+    (("--ttl", "1h"), {}, _PUBLISHED),
+])
+def test_publish_reports_what_the_server_stored(tmp_path, monkeypatch, capsys, ttl, fields, out):
+    tr = _Transport((200, _json({"ok": True, "slug": "a/b", "version": 1,
+                                 "url": "/d/a/b", **fields})))
+    assert _main(monkeypatch, tr, "publish", _doc(tmp_path), "--slug", "a/b",
+                 "--title", "T", "--from", "analyst", *ttl) == 0
+    warning = ("WARNING: server did not confirm an expiry (it predates --ttl); "
+               "the document is permanent\n") if ttl and not fields else ""
+    assert capsys.readouterr() == (out + "\n", warning)
+
+
+@pytest.mark.parametrize("status, body, err", [
+    (502, b"<html>Bad gateway</html>", _NOT_JSON + "<html>Bad gateway</html>"),
+    (502, b"x" * 5000, _NOT_JSON + "x" * 200),
+    (400, b'{"ok": false, "error": "slug is required"}', "ERROR: slug is required"),
+    (200, b'{"ok": false}', """ERROR: b'{"ok": false}'"""),
+], ids=["not-json", "long", "json-error", "not-ok"])
+def test_publish_reports_a_refusal(tmp_path, monkeypatch, capsys, status, body, err):
+    assert _main(monkeypatch, _Transport((status, body)), "publish", _doc(tmp_path), "--slug", "a",
                  "--title", "T", "--from", "analyst") == 1
-    err = capsys.readouterr().err
-    assert err.count("x") == 200
-
-
-def test_publish_reports_a_json_error_payload(tmp_path, monkeypatch, capsys):
-    tr = _Transport((400, _json({"ok": False, "error": "slug is required"})))
-    assert _main(monkeypatch, tr, "publish", _doc(tmp_path), "--slug", "a",
-                 "--title", "T", "--from", "analyst") == 1
-    assert capsys.readouterr().err == "ERROR: slug is required\n"
-
-
-def test_publish_reports_a_200_that_is_not_ok(tmp_path, monkeypatch, capsys):
-    tr = _Transport((200, _json({"ok": False})))
-    assert _main(monkeypatch, tr, "publish", _doc(tmp_path), "--slug", "a",
-                 "--title", "T", "--from", "analyst") == 1
-    assert "ERROR:" in capsys.readouterr().err
+    assert capsys.readouterr().err == err + "\n"
 
 
 def test_publish_of_a_missing_file_reports_the_path_and_sends_nothing(
@@ -378,132 +384,20 @@ def test_publish_of_a_missing_file_reports_the_path_and_sends_nothing(
     assert not tr.calls
 
 
-def test_publish_sends_ttl_when_given(tmp_path, monkeypatch):
-    tr = _Transport((200, _json({"ok": True, "slug": "a", "version": 1,
-                                 "url": "/d/a"})))
+# Absent, not blank, when not given: an absent ttl asks for a permanent document, and a default
+# format would overrule the server's guess from the filename. `--ttl "  "` is a fumbled quote.
+@pytest.mark.parametrize("given, sent", [
+    ((), None), (("--ttl", "   "), None), (("--ttl", "1h"), b'name="ttl"\r\n\r\n1h\r\n'),
+    (("--format", "markdown"), b'name="format"\r\n\r\nmarkdown\r\n'),
+    (("--format", "html"), b'name="format"\r\n\r\nhtml\r\n'),
+])
+def test_publish_sends_a_ttl_or_format_only_when_given(tmp_path, monkeypatch, given, sent):
+    tr = _Transport((200, _json({"ok": True, "slug": "a", "version": 1, "url": "/d/a"})))
     assert _main(monkeypatch, tr, "publish", _doc(tmp_path), "--slug", "a",
-                 "--title", "T", "--from", "analyst", "--ttl", "1h") == 0
-    assert b'name="ttl"\r\n\r\n1h\r\n' in tr.calls[0][2]
-
-
-# `--ttl "  "` is a fumbled shell quote, not a lifetime.
-@pytest.mark.parametrize("ttl", [(), ("--ttl", "   ")])
-def test_publish_omits_a_ttl_not_given_or_blank(tmp_path, monkeypatch, ttl):
-    # Absent, not blank: the server reads a blank ttl as none today, but absence keeps "permanent"
-    # in the wire format.
-    tr = _Transport((200, _json({"ok": True, "slug": "a", "version": 1,
-                                 "url": "/d/a"})))
-    assert _main(monkeypatch, tr, "publish", _doc(tmp_path), "--slug", "a",
-                 "--title", "T", "--from", "analyst", *ttl) == 0
-    assert b'name="ttl"' not in tr.calls[0][2]
-
-
-def test_publish_reports_the_expiry_when_the_server_returns_one(
-        tmp_path, monkeypatch, capsys):
-    tr = _Transport((200, _json({"ok": True, "slug": "a/b", "version": 1,
-                                 "url": "/d/a/b",
-                                 "expires_at": "2026-09-14T12:00:00+00:00"})))
-    assert _main(monkeypatch, tr, "publish", _doc(tmp_path), "--slug", "a/b",
-                 "--title", "T", "--from", "analyst", "--ttl", "1h") == 0
-    assert capsys.readouterr().out == (
-        f"published a/b v1 -> {_DEAD_URL}/d/a/b"
-        " (expires 2026-09-14T12:00:00+00:00)\n")
-
-
-def test_publish_output_is_unchanged_without_an_expiry(
-        tmp_path, monkeypatch, capsys):
-    tr = _Transport((200, _json({"ok": True, "slug": "a/b", "version": 1,
-                                 "url": "/d/a/b", "expires_at": None})))
-    assert _main(monkeypatch, tr, "publish", _doc(tmp_path), "--slug", "a/b",
-                 "--title", "T", "--from", "analyst") == 0
-    assert capsys.readouterr().out == f"published a/b v1 -> {_DEAD_URL}/d/a/b\n"
-
-
-def test_publish_warns_when_a_requested_ttl_is_not_confirmed(
-        tmp_path, monkeypatch, capsys):
-    # No `expires_at` key: a server predating ttl stored the document permanently.
-    # The publish succeeded, so warn on stderr with rc 0.
-    tr = _Transport((200, _json({"ok": True, "slug": "a/b", "version": 1,
-                                 "url": "/d/a/b"})))
-    assert _main(monkeypatch, tr, "publish", _doc(tmp_path), "--slug", "a/b",
-                 "--title", "T", "--from", "analyst", "--ttl", "1h") == 0
-    out, err = capsys.readouterr()
-    assert out == f"published a/b v1 -> {_DEAD_URL}/d/a/b\n"
-    assert err == ("WARNING: server did not confirm an expiry (it predates "
-                   "--ttl); the document is permanent\n")
-
-
-def test_publish_does_not_warn_about_an_expiry_nobody_asked_for(
-        tmp_path, monkeypatch, capsys):
-    # Without --ttl a permanent document is expected: no warning.
-    tr = _Transport((200, _json({"ok": True, "slug": "a/b", "version": 1,
-                                 "url": "/d/a/b"})))
-    assert _main(monkeypatch, tr, "publish", _doc(tmp_path), "--slug", "a/b",
-                 "--title", "T", "--from", "analyst") == 0
-    assert capsys.readouterr().err == ""
-
-
-def test_publish_sends_the_format_when_given(tmp_path, monkeypatch):
-    tr = _Transport((200, _json({"ok": True, "slug": "a", "version": 1,
-                                 "url": "/d/a", "format": "markdown"})))
-    assert _main(monkeypatch, tr, "publish", _doc(tmp_path), "--slug", "a",
-                 "--title", "T", "--from", "analyst",
-                 "--format", "markdown") == 0
-    assert b'name="format"\r\n\r\nmarkdown\r\n' in tr.calls[0][2]
-    # --format html on a .md file must reach the wire: it is the only override of the filename's
-    # inference.
-    tr = _Transport((200, _json({"ok": True, "slug": "a", "version": 1,
-                                 "url": "/d/a", "format": "html"})))
-    md = tmp_path / "n.md"
-    md.write_bytes(b"# x\n")
-    assert _main(monkeypatch, tr, "publish", str(md), "--slug", "a",
-                 "--title", "T", "--from", "analyst", "--format", "html") == 0
-    assert b'name="format"\r\n\r\nhtml\r\n' in tr.calls[0][2]
-
-
-def test_publish_omits_the_format_when_not_given(tmp_path, monkeypatch):
-    # Absent, not "html": the server infers the format from the filename, and a default "html" would
-    # overrule it.
-    tr = _Transport((200, _json({"ok": True, "slug": "a", "version": 1,
-                                 "url": "/d/a", "format": "html"})))
-    assert _main(monkeypatch, tr, "publish", _doc(tmp_path), "--slug", "a",
-                 "--title", "T", "--from", "analyst") == 0
-    assert b'name="format"' not in tr.calls[0][2]
-
-
-def test_publish_marks_a_markdown_document_in_its_output(
-        tmp_path, monkeypatch, capsys):
-    # The marker comes from the response, not the flag: the server decides the format.
-    tr = _Transport((200, _json({"ok": True, "slug": "a/b", "version": 1,
-                                 "url": "/d/a/b", "format": "markdown"})))
-    assert _main(monkeypatch, tr, "publish", _doc(tmp_path), "--slug", "a/b",
-                 "--title", "T", "--from", "analyst") == 0
-    assert capsys.readouterr().out == (
-        f"published a/b v1 -> {_DEAD_URL}/d/a/b [markdown]\n")
-
-
-def test_publish_output_is_unmarked_for_html_and_for_an_old_server(
-        tmp_path, monkeypatch, capsys):
-    # "html" and a missing key (a server predating the format field) both mean HTML.
-    for payload in ({"ok": True, "slug": "a/b", "version": 1,
-                     "url": "/d/a/b", "format": "html"},
-                    {"ok": True, "slug": "a/b", "version": 1, "url": "/d/a/b"}):
-        tr = _Transport((200, _json(payload)))
-        assert _main(monkeypatch, tr, "publish", _doc(tmp_path), "--slug",
-                     "a/b", "--title", "T", "--from", "analyst") == 0
-        assert capsys.readouterr().out == (
-            f"published a/b v1 -> {_DEAD_URL}/d/a/b\n")
-
-
-def test_publish_marks_markdown_after_the_expiry(tmp_path, monkeypatch, capsys):
-    tr = _Transport((200, _json({"ok": True, "slug": "a/b", "version": 1,
-                                 "url": "/d/a/b", "format": "markdown",
-                                 "expires_at": "2026-09-14T12:00:00+00:00"})))
-    assert _main(monkeypatch, tr, "publish", _doc(tmp_path), "--slug", "a/b",
-                 "--title", "T", "--from", "analyst", "--ttl", "1h") == 0
-    assert capsys.readouterr().out == (
-        f"published a/b v1 -> {_DEAD_URL}/d/a/b"
-        " (expires 2026-09-14T12:00:00+00:00) [markdown]\n")
+                 "--title", "T", "--from", "analyst", *given) == 0
+    data = tr.calls[0][2]
+    assert data.count(b'name="ttl"') + data.count(b'name="format"') == (sent is not None)
+    assert sent is None or sent in data
 
 
 def test_get_writes_bytes_to_the_output_file(tmp_path, monkeypatch, capsys):
