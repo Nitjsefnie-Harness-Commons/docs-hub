@@ -174,6 +174,46 @@ test('a poll redraws the list under a filter in use and leaves the filter itself
   assert.deepEqual([...document.querySelectorAll('a.t')].map((a) => a.textContent), ['Q4 plan', 'Q5 plan']);
 });
 
+test('a filter says how many documents it leaves once the typing pauses', async (t) => {
+  const { document, Event } = await loadPage(t, '#/');
+  const status = document.getElementById('status');
+  const field = document.getElementById('f-q');
+  field.value = 'zzz';
+  field.dispatchEvent(new Event('input'));
+  await pause(50);
+  assert.equal(status.textContent, '', 'not while the reader types');
+  await until(() => status.textContent);
+  assert.equal(status.textContent, '0 of 1 docs');
+  document.getElementById('clear-filters').click();
+  await until(() => status.textContent !== '0 of 1 docs');
+  assert.equal(status.textContent, '1 of 1 docs');
+  assert.equal(document.activeElement.id, 'f-q');
+});
+
+test('the focus and the spoken status follow the reader through a document', async (t) => {
+  const api = structuredClone(API);
+  api['/api/doc/plans/q4/public'] = { ok: true };
+  const { versions } = api['/api/versions/plans/q4'];
+  versions.push({ ...versions[0], version: 1 });
+  const { document } = await loadPage(t, '#/', api);
+  const status = document.getElementById('status');
+  for (const [selector, words, focus] of [
+    ['a.t', 'version 2 of 2', 'h1.title'],
+    ['[title="older version"]', 'version 1 of 2', '[title="older version"][aria-disabled]'],
+    ['.actions .accent', 'version 2 of 2', '[title="older version"]'],   // "latest" is gone
+    ['#toggle-public', 'public, anyone can read it without signing in', '#toggle-public.accent'],
+    ['.actions a[href$="/versions"]', '', '.version-head h1'],
+  ]) {
+    api['/api/list'].docs[0].public = selector === '#toggle-public';
+    document.querySelector(selector).focus();
+    document.activeElement.click();
+    await until(() => status.textContent === words && document.activeElement.matches(focus));
+    assert.deepEqual([status.textContent, document.activeElement], [words, document.querySelector(focus)], selector);
+  }
+  const names = [...document.querySelectorAll('.render-btn')].map((el) => el.ariaLabel);
+  assert.deepEqual(names, ['render v2', 'render v1']);
+});
+
 const unauthorized = () => Promise.resolve(new Response('{"ok":false}', { status: 401 }));
 
 test('an expired session asks for a new sign-in instead of denying the document exists', async (t) => {

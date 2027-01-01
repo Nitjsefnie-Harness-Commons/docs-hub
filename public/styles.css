@@ -34,6 +34,9 @@
 /* ────────────────────────── base ────────────────────────── */
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
+html { scroll-padding-top: 72px; } /* a control reached by keyboard stops below the topbar */
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#title:focus { outline: 0; } /* it takes the focus but does nothing */
 /* "Desktop site" lays a phone's page out 980px wide; a vh inside the zoom needs dividing. */
 @media (max-device-width: 600px) and (min-width: 900px) { html { --zoom: 2.4; zoom: var(--zoom); } }
 @media (max-device-width: 385px) and (min-width: 900px) { html { --zoom: 2.7; } }
@@ -144,6 +147,7 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 0; }
 .filterbar .field:focus-within {
   border-color: var(--accent-line);
   box-shadow: 0 0 0 3px var(--accent-soft);
+  outline: 2px solid transparent; /* drawn in high contrast, which drops the two above */
 }
 .filterbar .field .label {
   font-size: 11px;
@@ -315,12 +319,7 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 0; }
   margin: 6px 0 18px;
   flex-wrap: wrap;
 }
-.version-head h1 {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
+.version-head h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; }
 .version-head .sub { color: var(--text-dim); font-size: 12px; margin-top: 4px; }
 .version-head .sub .prompt { color: var(--accent); opacity: .7; margin-right: 4px; }
 
@@ -450,9 +449,8 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 0; }
   min-width: 0;
 }
 .docchrome .title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text);
+  font: 600 14px/1.5 var(--font);
+  margin: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -508,11 +506,11 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 0; }
   line-height: 1;
 }
 .docchrome .nav-arrows button:last-child { border-right: 0; }
-.docchrome .nav-arrows button:hover:not(:disabled) {
+.docchrome .nav-arrows button:hover:not([aria-disabled]) {
   color: var(--accent);
   background: var(--elev-2);
 }
-.docchrome .nav-arrows button:disabled { opacity: 0.35; cursor: not-allowed; }
+.docchrome .nav-arrows button[aria-disabled] { opacity: 0.35; cursor: not-allowed; }
 .docchrome .nav-arrows .which {
   background: var(--elev-2);
   color: var(--text);
