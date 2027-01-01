@@ -84,8 +84,10 @@ Tests build an isolated `docs_test` database from `backend/schema.sql`
 and a temp blob store — see `tests/conftest.py`. No live network.
 
 One `ci gate` workflow owns the gate set's `push` (to `master` only) and
-`pull_request` triggers without a path filter, so documentation-only pull
-requests and `master` pushes run it too; of its callees only `size-baseline`
+`pull_request` triggers, so documentation-only pull requests and `master`
+pushes run it too; only a push of nothing but the ratchets' records
+(`ci-thresholds.json`, `comment-share.json`, `size-baseline.json` and
+`test-times.json` under `.github/`) does not. Of its callees only `size-baseline`
 also has its own `pull_request` trigger and a `push` trigger on `main` and
 `master`.
 It folds ten gates: `tests` (Postgres 16 and 17, plus the `portable`
@@ -121,7 +123,7 @@ all passed commits a raised record and `.github/test-times.json`;
 nothing lowers it automatically. `ratchet push` uses `tighten` after a
 green `master` push to lower each workload in `.github/speed-budget.json`
 that fell by more than half of `tolerance_pct` (a percentage of that
-workload's budget), only with a matching toolchain, no failed workloads and `master` still at the measured commit; it keeps the
+workload's budget), only with a matching toolchain, no failed workloads and nothing but the ratchets' records added to `master` since the measured commit; it keeps the
 toolchain and tolerance. Raising a workload count or tolerance needs a
 matching Budget-Raise declaration per raised key on a commit touching
 only the budget file (CONTRIBUTING.md gives the format); raises are never

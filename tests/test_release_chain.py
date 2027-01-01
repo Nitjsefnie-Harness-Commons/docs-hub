@@ -96,27 +96,18 @@ def _needs(job: dict[str, Any]) -> set[str]:
     return {needs} if isinstance(needs, str) else set(needs)
 
 
-def test_images_job_reads_both_postgres_dockerfiles():
-    # The literal Dockerfile spelling puts them in the base-freshness leg's derived watch set,
-    # so a digest bump on master demands a rebase before any PR merges.
-    for filename in ("tests.yml", "release.yml"):
-        job = _workflow(filename)["jobs"]["images"]
-        assert {"image16", "image17"} <= set(job["outputs"]), filename
-        reading = next(step for step in job["steps"] if step.get("id") == "pins")
-        for path in ("docker/postgres/16/Dockerfile", "docker/postgres/17/Dockerfile"):
-            assert path in reading["run"], (filename, path)
-
-
 @pytest.mark.parametrize("filename", ["tests.yml", "release.yml"])
 def test_images_job_resolves_both_postgres_dockerfiles(tmp_path: Path, filename: str):
     job = _workflow(filename)["jobs"]["images"]
     assert {"image16", "image17"} <= set(job["outputs"])
+    reading = next(step for step in job["steps"] if step.get("id") == "pins")
     for major in (16, 17):
+        # Spelled out, the path enters the watch set base-freshness derives.
+        assert f"docker/postgres/{major}/Dockerfile" in reading["run"]
         directory = tmp_path / "docker" / "postgres" / str(major)
         directory.mkdir(parents=True)
         (directory / "Dockerfile").write_text(
             f"FROM postgres:{major}.1@sha256:{str(major)[-1] * 64}\n", encoding="utf-8")
-    reading = next(step for step in job["steps"] if step.get("id") == "pins")
     output = tmp_path / "output"
     result = _run_script(tmp_path, reading["run"], {"GITHUB_OUTPUT": str(output)})
     assert result.returncode == 0, result.stdout + result.stderr
@@ -245,6 +236,19 @@ def _run_script(tmp_path: Path, script: str,
         env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}",
              "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"), **env},
     )
+
+
+@pytest.mark.parametrize("given, tested, code", [("a" * 40, "", 0), ("", "b" * 40, 0), ("", "", 1)])
+def test_tag_takes_the_named_commit_or_the_newest_one_the_gate_tested(
+        tmp_path: Path, given: str, tested: str, code: int):
+    (tmp_path / "gh").write_text(f"#!/bin/sh\necho '{tested}'\n", encoding="utf-8")
+    (tmp_path / "gh").chmod(0o755)
+    output = tmp_path / "output"
+    step = _step("tag.yml", "release-readiness", "Choose the commit")
+    result = _run_script(tmp_path, step["run"],
+                         {"GITHUB_OUTPUT": str(output), "DOCS_HUB_SHA": given})
+    assert result.returncode == code, result.stdout + result.stderr
+    assert code or output.read_text(encoding="utf-8") == f"sha={given or tested}\n"
 
 
 @pytest.mark.parametrize("version,skip", [("1.2.3.dev4", "true"), ("1.2.3", "false")])

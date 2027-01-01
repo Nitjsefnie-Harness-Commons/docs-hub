@@ -133,8 +133,10 @@ Docker images, each with the scope included.
 ## CI
 
 One `ci gate` workflow owns the gate set's `push` (to `master` only) and
-`pull_request` triggers, with no path filter — documentation-only pull
-requests and `master` pushes run it too; of its callees `size-baseline`
+`pull_request` triggers. Documentation-only pull requests and `master`
+pushes run it too; only a push of nothing but the ratchets' records
+(`.github/ci-thresholds.json`, `comment-share.json`, `size-baseline.json`,
+`test-times.json`) does not. Of its callees `size-baseline`
 also has its own `pull_request` trigger and a `push` trigger on `main` and
 `master`. It folds ten gates: `tests`, `lint`, `types`, `eslint`, `audit`,
 `codeql`, `size-baseline`, `actionlint`, `secrets`, and `speed`. Their local
@@ -209,7 +211,7 @@ each workload whose count fell below its budget by more than half of
 count, only with a matching toolchain and no failed workloads; a smaller
 drop keeps the recorded count, so run-to-run spread under that margin
 commits nothing. It keeps the toolchain and tolerance; when the budget
-changes and `master` has not moved, the speed arm commits
+changes and `master` has gained nothing but the ratchets' records, the speed arm commits
 "chore(ratchet): Tighten the speed budget". A raise is never
 automatic: each raised workload count or `tolerance_pct` needs exactly
 one matching line in a commit message:
@@ -466,7 +468,8 @@ cannot be identified is still judged. A failed check refuses the tag at once,
 except a job cancelled because no hosted runner took it and the `aggregate`
 failure beside it in the same run: `tag` waits for `rerun unacquired` (below)
 to re-run those, and refuses if the checks have not all passed within 5
-hours. It then pushes `v<version>` and dispatches `release` — which
+hours. Started by hand without a commit, it takes the newest one a `ci gate`
+push run tested. It then pushes `v<version>` and dispatches `release` — which
 rebuilds, re-runs the suite and publishes the wheel with a `SHA256SUMS` file.
 The dispatch is not redundant: a tag pushed with the built-in `GITHUB_TOKEN`
 triggers no workflow at all, so without it the tag lands and no release is

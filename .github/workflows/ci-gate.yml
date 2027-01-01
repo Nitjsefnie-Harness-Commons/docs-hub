@@ -2,7 +2,7 @@ name: ci gate
 
 # One workflow owns the required context: rulesets require one context per
 # name, and a path-filtered gate never starts on a docs-only change. No
-# classify job: every leg runs on every commit by choice.
+# classify job: every run has every leg.
 #
 # Only size-baseline among the callees has its own push and pull_request.
 #
@@ -16,6 +16,12 @@ on:
   # Only master: a branch push is covered by its pull request's run.
   push:
     branches: [master]
+    paths-ignore:
+      # Records come from the run that tested this code.
+      - '.github/ci-thresholds.json'
+      - '.github/comment-share.json'
+      - '.github/size-baseline.json'
+      - '.github/test-times.json'
   workflow_dispatch:
 
 permissions:

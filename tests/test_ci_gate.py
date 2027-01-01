@@ -13,6 +13,7 @@ _CALLEES = ("tests", "lint", "types", "eslint", "audit", "actionlint", "codeql",
 # base-freshness stays last: _LEGS[:-1] are the legs with no designed skip.
 _LEGS = (*_CALLEES, "report", "conflict-markers", "base-freshness")
 _SCHEDULED = {"codeql", "secrets"}
+_RECORDS = ("ci-thresholds", "comment-share", "size-baseline", "test-times")
 # The size-ratchet install block keeps its own triggers; audit, its own concurrency group.
 _STANDALONE = "size-baseline"
 _DROPPED_IN = (_STANDALONE, "audit")
@@ -54,7 +55,8 @@ def test_ci_gate_runs_on_every_pull_request_and_pushes_to_master() -> None:
     triggers = _triggers(workflow)
     assert set(triggers) == {"pull_request", "push", "workflow_dispatch"}
     filters = {"paths", "paths-ignore", "branches", "branches-ignore", "tags", "tags-ignore"}
-    assert triggers["push"] == {"branches": ["master"]}
+    assert triggers["push"] == {"branches": ["master"], "paths-ignore": [
+        f".github/{name}.json" for name in _RECORDS]}
     assert not filters.intersection(triggers["pull_request"] or {})
     assert not {"push", "pull_request"}.intersection(_triggers(_workflow("audit.yml")))
     assert workflow["permissions"] == {"contents": "read"}
