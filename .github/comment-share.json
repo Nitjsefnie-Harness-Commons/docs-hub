@@ -48,8 +48,8 @@
     1190
   ],
   "backend/app.py": [
-    346,
-    1400
+    344,
+    1398
   ],
   "backend/auth.py": [
     194,
@@ -70,10 +70,6 @@
   "backend/ttl.py": [
     407,
     944
-  ],
-  "backend/views.py": [
-    350,
-    2039
   ],
   "backend/workers.py": [
     206,
