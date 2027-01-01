@@ -113,32 +113,19 @@ def test_delete_doc_propagates_lstat_failure(monkeypatch, error_number):
     assert storage.read_blob(path) == b"keep"
 
 
-def test_delete_doc_propagates_unlink_failure(monkeypatch):
-    path, _, _ = storage.store_blob("unlink-error", 1, b"keep")
-    assert os.path.isfile(path)
+@pytest.mark.parametrize("call, kept", [("unlink", True), ("rmdir", False)])
+def test_delete_doc_propagates_a_removal_failure(monkeypatch, call, kept):
+    path, _, _ = storage.store_blob("removal-error", 1, b"keep")
+    error = OSError(errno.EACCES, call + " denied")
 
-    def fail_unlink(*args, **kwargs):
-        raise OSError(errno.EACCES, "unlink denied")
+    def fail(*args, **kwargs):
+        raise error
 
-    monkeypatch.setattr(os, "unlink", fail_unlink)
+    monkeypatch.setattr(os, call, fail)
     with pytest.raises(OSError) as exc:
-        storage.delete_doc("unlink-error")
-    assert exc.value.errno == errno.EACCES
-    assert storage.read_blob(path) == b"keep"
-
-
-def test_delete_doc_propagates_rmdir_failure(monkeypatch):
-    path, _, _ = storage.store_blob("rmdir-error", 1, b"version")
-    assert os.path.isfile(path)
-
-    def fail_rmdir(*args, **kwargs):
-        raise OSError(errno.EACCES, "rmdir denied")
-
-    monkeypatch.setattr(os, "rmdir", fail_rmdir)
-    with pytest.raises(OSError) as exc:
-        storage.delete_doc("rmdir-error")
-    assert exc.value.errno == errno.EACCES
-    assert not os.path.exists(path)
+        storage.delete_doc("removal-error")
+    assert exc.value is error
+    assert os.path.isfile(path) is kept
 
 
 def test_delete_doc_missing_is_noop():
@@ -148,10 +135,6 @@ def test_delete_doc_missing_is_noop():
 def test_delete_doc_rejects_bad_slug():
     with pytest.raises(ValueError):
         storage.delete_doc("../evil")
-
-
-def test_blob_path_defaults_to_html():
-    assert storage.blob_path("a/b", 3).endswith("a/b/v3.html")
 
 
 def test_store_blob_writes_the_requested_extension():
@@ -170,6 +153,7 @@ def test_blob_path_rejects_an_unknown_extension():
             storage.blob_path("a/b", 1, ext=ext)
 
 
-def test_blob_path_accepts_both_stored_extensions():
+def test_blob_path_defaults_to_html_and_accepts_both_stored_extensions():
+    assert storage.blob_path("a/b", 3).endswith("a/b/v3.html")
     assert storage.blob_path("a/b", 1, ext="html").endswith("v1.html")
     assert storage.blob_path("a/b", 1, ext="md").endswith("v1.md")

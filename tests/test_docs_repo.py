@@ -37,59 +37,41 @@ def _assert_no_publish_rows(slug):
         assert c.execute("SELECT count(*) FROM doc_versions").fetchone()[0] == 0
 
 
+def _fail_partial_write(monkeypatch, path):
+    """Make store_blob write three bytes to `path` and run out of space."""
+    error = OSError(errno.ENOSPC, "No space left on device", path)
+
+    def fail_write(candidate, version, body, ext="html"):
+        assert storage.blob_path(candidate, version, ext) == path
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(body[:3])
+        raise error
+
+    monkeypatch.setattr(storage, "store_blob", fail_write)
+    return error
+
+
 @pytest.mark.parametrize("fmt, ext", [("html", "html"), ("markdown", "md")])
 def test_publish_removes_partial_blob_on_write_failure(monkeypatch, fmt, ext):
     slug = "failure/partial-write-" + ext
     path = storage.blob_path(slug, 1, ext)
-    error = OSError(errno.ENOSPC, "No space left on device", path)
-    written = []
-
-    def fail_write(candidate, version, body, ext="html"):
-        partial_path = storage.blob_path(candidate, version, ext)
-        assert partial_path == path
-        os.makedirs(os.path.dirname(partial_path), exist_ok=True)
-        with open(partial_path, "wb") as f:
-            f.write(body[:3])
-        assert storage.read_blob(partial_path) == b"par"
-        written.append(partial_path)
-        raise error
-
-    monkeypatch.setattr(storage, "store_blob", fail_write)
+    error = _fail_partial_write(monkeypatch, path)
     with pytest.raises(OSError) as exc:
         docs_repo.publish(slug, "Partial", [], None, "analyst", b"partial", fmt=fmt)
     assert exc.value is error
-    assert written == [path]
     assert not os.path.exists(path)
     _assert_no_publish_rows(slug)
 
 
 def test_failed_republish_preserves_prior_version(monkeypatch):
     docs_repo.publish("p/x", "Original", [], None, "analyst", b"<h1>v1</h1>")
-    prior_path = storage.blob_path("p/x", 1, ext="html")
-    path = storage.blob_path("p/x", 2, ext="html")
-    error = OSError(errno.ENOSPC, "No space left on device", path)
-    written = []
-    assert os.path.isfile(prior_path)
-    assert storage.read_blob(prior_path) == b"<h1>v1</h1>"
-    assert docs_repo.get_version("p/x", 1)["html"] == b"<h1>v1</h1>"
-
-    def fail_write(candidate, version, body, ext="html"):
-        partial_path = storage.blob_path(candidate, version, ext)
-        assert partial_path == path
-        with open(partial_path, "wb") as f:
-            f.write(body[:3])
-        assert storage.read_blob(partial_path) == b"<h1"
-        written.append(partial_path)
-        raise error
-
-    monkeypatch.setattr(storage, "store_blob", fail_write)
+    path = storage.blob_path("p/x", 2)
+    error = _fail_partial_write(monkeypatch, path)
     with pytest.raises(OSError) as exc:
         docs_repo.publish("p/x", "Replacement", [], None, "analyst", b"<h1>v2</h1>")
     assert exc.value is error
-    assert written == [path]
     assert not os.path.exists(path)
-    assert os.path.isfile(prior_path)
-    assert storage.read_blob(prior_path) == b"<h1>v1</h1>"
     assert docs_repo.get_version("p/x", 1)["html"] == b"<h1>v1</h1>"
     assert [v["version"] for v in docs_repo.list_versions("p/x")] == [1]
     with db.docs_conn() as c:
@@ -214,28 +196,19 @@ def test_list_docs_includes_byte_size():
     assert d["byte_size"] == len(body)
 
 
-def test_find_docs_by_each_filter():
+@pytest.mark.parametrize("filters, slugs", [
+    ({"slug": "a/one"}, {"a/one"}), ({"project": "alpha"}, {"a/one", "a/three"}),
+    ({"author": "kimi"}, {"a/two", "a/three"}), ({"tag": "x"}, {"a/one"}),
+    ({"q": "beta"}, {"a/two"}), ({}, {"a/one", "a/two", "a/three"}),
+    ({"project": "alpha", "author": "kimi"}, {"a/three"}),
+])
+def test_find_docs_applies_every_filter(filters, slugs):
     docs_repo.publish("a/one", "Alpha One", ["x"], "alpha", "analyst", b"<h1>1</h1>")
     docs_repo.publish("a/two", "Beta Two", ["y"], "beta", "kimi", b"<h1>2</h1>")
-    assert [d["slug"] for d in docs_repo.find_docs({"slug": "a/one"})] == ["a/one"]
-    assert [d["slug"] for d in docs_repo.find_docs({"project": "alpha"})] == ["a/one"]
-    assert [d["slug"] for d in docs_repo.find_docs({"author": "kimi"})] == ["a/two"]
-    assert [d["slug"] for d in docs_repo.find_docs({"tag": "x"})] == ["a/one"]
-    assert [d["slug"] for d in docs_repo.find_docs({"q": "beta"})] == ["a/two"]
-    assert {d["slug"] for d in docs_repo.find_docs({})} == {"a/one", "a/two"}
-
-
-def test_find_docs_and_combines():
-    docs_repo.publish("a/one", "Alpha One", [], "alpha", "analyst", b"<h1>1</h1>")
-    docs_repo.publish("a/two", "Alpha Two", [], "alpha", "kimi", b"<h1>2</h1>")
-    res = docs_repo.find_docs({"project": "alpha", "author": "kimi"})
-    assert [d["slug"] for d in res] == ["a/two"]
-
-
-def test_find_docs_shape():
-    docs_repo.publish("a/one", "Alpha One", [], "alpha", "analyst", b"<h1>1</h1>")
-    d = docs_repo.find_docs({"project": "alpha"})[0]
-    assert set(d) == {"slug", "title", "latest_version", "updated_at"}
+    docs_repo.publish("a/three", "Alpha Three", [], "alpha", "kimi", b"<h1>3</h1>")
+    found = docs_repo.find_docs(filters)
+    assert {d["slug"] for d in found} == slugs and len(found) == len(slugs)
+    assert all(set(d) == {"slug", "title", "latest_version", "updated_at"} for d in found)
 
 
 def test_delete_docs_removes_rows_versions_blobs():
@@ -490,21 +463,14 @@ def test_publish_without_ttl_is_permanent():
     assert d["expires_at"] is None
 
 
-def test_republish_without_ttl_clears_expiry():
-    docs_repo.publish("e/clear", "E", [], None, "analyst", b"<h1>1</h1>",
-                      ttl_seconds=60)
-    res = docs_repo.publish("e/clear", "E", [], None, "analyst", b"<h1>2</h1>")
-    assert res["version"] == 2
-    assert res["expires_at"] is None
-
-
-def test_republish_with_ttl_resets_expiry_from_now():
-    docs_repo.publish("e/reset", "E", [], None, "analyst", b"<h1>1</h1>",
-                      ttl_seconds=60)
-    res = docs_repo.publish("e/reset", "E", [], None, "analyst", b"<h1>2</h1>",
+def test_every_republish_states_the_expiry_again():
+    docs_repo.publish("e/again", "E", [], None, "analyst", b"<h1>1</h1>", ttl_seconds=60)
+    res = docs_repo.publish("e/again", "E", [], None, "analyst", b"<h1>2</h1>",
                             ttl_seconds=7200)
     assert res["version"] == 2
     assert res["expires_at"] > datetime.now(timezone.utc) + timedelta(hours=1)
+    res = docs_repo.publish("e/again", "E", [], None, "analyst", b"<h1>3</h1>")
+    assert (res["version"], res["expires_at"]) == (3, None)
 
 
 def test_expired_doc_is_invisible_on_every_read_path():
@@ -555,46 +521,29 @@ def test_purge_expired_removes_rows_and_blobs():
     assert docs_repo.purge_expired() == 0
 
 
-def test_purge_expired_waits_for_the_per_slug_lock():
-    """Reaping mid-publish could unlink the new v1.html; both take the per-slug advisory lock, held
+@pytest.mark.parametrize("remove, result", [
+    (docs_repo.purge_expired, 1), (lambda: docs_repo.delete_docs(["e/lock"]), (1, [])),
+], ids=["purge", "delete"])
+def test_removal_waits_for_the_per_slug_lock(remove, result):
+    """Removing mid-publish could unlink the new v1.html; both take the per-slug advisory lock, held
     here by a third connection."""
-    docs_repo.publish("e/lock", "L", [], None, "analyst", b"<h1>1</h1>",
-                      ttl_seconds=60)
-    _backdate("e/lock")
-    done, purged = threading.Event(), []
+    docs_repo.publish("e/lock", "L", [], None, "analyst", b"<h1>1</h1>")
+    assert os.path.isdir(os.path.join(os.environ["DOCS_HUB_STORE_ROOT"], "e/lock"))
+    if result == 1:
+        _backdate("e/lock")
+    done, removed = threading.Event(), []
 
     def run():
-        purged.append(docs_repo.purge_expired())
+        removed.append(remove())
         done.set()
 
     with psycopg.connect(os.environ["DOCS_HUB_DATABASE_URL_DOCS"]) as holder:
         holder.execute("SELECT pg_advisory_xact_lock(hashtext('e/lock'))")
         threading.Thread(target=run, daemon=True).start()
-        assert not done.wait(0.3), "purge_expired ignored the per-slug lock"
-    assert done.wait(10), "purge_expired never finished once the lock was freed"
-    assert purged == [1]
+        assert not done.wait(0.3), "the removal ignored the per-slug lock"
+    assert done.wait(10), "the removal never finished once the lock was freed"
+    assert removed == [result]
     assert not os.path.exists(os.path.join(os.environ["DOCS_HUB_STORE_ROOT"], "e/lock"))
-
-
-def test_delete_docs_waits_for_the_per_slug_lock():
-    """delete_docs could unlink a v1.html written by a mid-flight publish, so it takes the same
-    lock."""
-    docs_repo.publish("e/dlock", "D", [], None, "analyst", b"<h1>1</h1>")
-    assert docs_repo.get_latest("e/dlock") is not None
-    assert os.path.isdir(os.path.join(os.environ["DOCS_HUB_STORE_ROOT"], "e/dlock"))
-    done, deleted = threading.Event(), []
-
-    def run():
-        deleted.append(docs_repo.delete_docs(["e/dlock"]))
-        done.set()
-
-    with psycopg.connect(os.environ["DOCS_HUB_DATABASE_URL_DOCS"]) as holder:
-        holder.execute("SELECT pg_advisory_xact_lock(hashtext('e/dlock'))")
-        threading.Thread(target=run, daemon=True).start()
-        assert not done.wait(0.3), "delete_docs ignored the per-slug lock"
-    assert done.wait(10), "delete_docs never finished once the lock was freed"
-    assert deleted == [(1, [])]
-    assert not os.path.exists(os.path.join(os.environ["DOCS_HUB_STORE_ROOT"], "e/dlock"))
 
 
 def test_publish_markdown_stores_md_blob_and_format():
