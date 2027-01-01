@@ -36,11 +36,12 @@ concurrency:
   # creating a tag.
   group: tag
   cancel-in-progress: false
+  queue: max
 
 jobs:
   release-readiness:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 330
 
     permissions:
       contents: read
@@ -113,10 +114,10 @@ jobs:
         # A job no runner took, and the aggregate failure it causes, are waited
         # out: rerun-unacquired.yml re-runs them.
         run: |
-          # Timing overrides are test hooks; production defaults to 45 minutes
-          # with 20 seconds between reads.
-          TAG_WAIT_DEADLINE_SECONDS="${TAG_WAIT_DEADLINE_SECONDS:-2700}"
-          TAG_WAIT_SLEEP_SECONDS="${TAG_WAIT_SLEEP_SECONDS:-20}"
+          # Overrides are test hooks. A job ends at six hours; a read a minute
+          # keeps to its token's hourly limit.
+          TAG_WAIT_DEADLINE_SECONDS="${TAG_WAIT_DEADLINE_SECONDS:-18000}"
+          TAG_WAIT_SLEEP_SECONDS="${TAG_WAIT_SLEEP_SECONDS:-60}"
           # The ci gate aggregate is the one check a master push must carry.
           required='aggregate'
           unset runs

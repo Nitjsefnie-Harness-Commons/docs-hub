@@ -96,6 +96,22 @@ raise SystemExit(result.returncode)
     return result
 
 
+def test_a_runner_may_take_four_hours(tmp_path: Path):
+    workflow = yaml.safe_load((_REPO / ".github/workflows/tag.yml").read_text(encoding="utf-8"))
+    job = workflow["jobs"]["release-readiness"]
+    wait = next(step["run"] for step in job["steps"]
+                if step.get("name") == "Wait for the other gates on this commit")
+    rows = ["in_progress\tnull\taggregate\tnull"] * 4 + ["completed\tsuccess\taggregate\tnull"]
+    # Each sleep passes an hour; SECONDS is bash's own clock.
+    script = ("hour=0\nsleep() { hour=$((hour + 1)); SECONDS=$((hour * 3600)); }\n"
+              'gh() { case "$*" in *check-runs*) sed -n "$((hour + 1))p" rows ;; esac; }\n' + wait)
+    (tmp_path / "rows").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    result = subprocess.run(["bash", "-e", "-c", script], check=False, capture_output=True,
+                            text=True, timeout=30, cwd=tmp_path, env={**os.environ, **_ENV})
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert job["timeout-minutes"] > 5 * 60
+
+
 _tags = partial(_expect, 0, "")
 _refuses = partial(_expect, 1, "Refusing to tag")
 _times_out = partial(_expect, 1, "Timed out")

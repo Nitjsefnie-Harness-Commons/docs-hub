@@ -11,17 +11,11 @@ from contextlib import suppress
 import pytest
 from fastapi.testclient import TestClient
 
+from test_docs_repo import _backdate
 from backend import db, docs_repo, reaper
 from backend.app import app
 
 KEY = {"x-docs-key": "test-api-key"}
-
-
-def _backdate(slug):
-    with db.docs_conn() as c:
-        c.execute("UPDATE docs SET expires_at = now() - interval '1 second' "
-                  "WHERE slug=%s", (slug,))
-        c.commit()
 
 
 def _row_count(slug):

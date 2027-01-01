@@ -451,8 +451,8 @@ judges every other check run produced for the commit by a `push` or
 cannot be identified is still judged. A failed check refuses the tag at once,
 except a job cancelled because no hosted runner took it and the `aggregate`
 failure beside it in the same run: `tag` waits for `rerun unacquired` (below)
-to re-run those, and refuses if the checks have not all passed within 45
-minutes. It then pushes `v<version>` and dispatches `release` — which
+to re-run those, and refuses if the checks have not all passed within 5
+hours. It then pushes `v<version>` and dispatches `release` — which
 rebuilds, re-runs the suite and publishes the wheel with a `SHA256SUMS` file.
 The dispatch is not redundant: a tag pushed with the built-in `GITHUB_TOKEN`
 triggers no workflow at all, so without it the tag lands and no release is

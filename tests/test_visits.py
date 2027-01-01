@@ -5,6 +5,7 @@ from datetime import datetime
 import pytest
 from fastapi.testclient import TestClient
 
+from test_docs_repo import _backdate
 from backend import db, docs_repo, session
 from backend.app import app
 
@@ -19,13 +20,6 @@ def _publish(c, slug, body=b"<h1>x</h1>", name="d.html"):
     return c.post("/api/publish",
                   data={"slug": slug, "title": slug, "from": "analyst"},
                   files={"file": (name, body)}, headers=KEY)
-
-
-def _backdate(slug):
-    with db.docs_conn() as c:
-        c.execute("UPDATE docs SET expires_at = now() - interval '1 second' "
-                  "WHERE slug=%s", (slug,))
-        c.commit()
 
 
 def _visits():
