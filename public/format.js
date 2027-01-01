@@ -1,4 +1,4 @@
-/* exported fmtBytes, relTime, relUntil, absTime, esc, formatChip, visitMeta */
+/* exported fmtBytes, age, countdown, refreshAges, absTime, esc, formatChip, visitMeta */
 
 function fmtBytes(n) {
   if (n < 1024) return n + ' b';
@@ -36,6 +36,15 @@ function relUntil(iso) {
   return 'in ' + Math.round(days / 7) + 'w';
 }
 
+const age = (iso) => `<span data-age="${esc(iso)}">${relTime(iso)}</span>`;
+const countdown = (iso) => `<span data-until="${esc(iso)}">${relUntil(iso)}</span>`;
+
+// A poll that redraws nothing still moves the relative times on.
+function refreshAges() {
+  for (const el of document.querySelectorAll('[data-age]')) el.textContent = relTime(el.dataset.age);
+  for (const el of document.querySelectorAll('[data-until]')) el.textContent = relUntil(el.dataset.until);
+}
+
 function absTime(iso) {
   const d = new Date(iso);
   const pad = (n) => String(n).padStart(2, '0');
@@ -63,5 +72,5 @@ function formatChip(format) {
 function visitMeta(doc) {
   const count = doc.visits + (doc.visits === 1 ? ' visit' : ' visits');
   if (!doc.last_visited_at) return count;
-  return `${count} · <span title="${esc(absTime(doc.last_visited_at))} UTC">last ${esc(relTime(doc.last_visited_at))}</span>`;
+  return `${count} · <span title="${esc(absTime(doc.last_visited_at))} UTC">last ${age(doc.last_visited_at)}</span>`;
 }

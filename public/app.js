@@ -5,7 +5,7 @@
 //   #/d/<slug>/v<n>     → doc viewer at specific version
 //   #/d/<slug>/versions → version history
 
-/* global fmtBytes, relTime, relUntil, absTime, esc, formatChip, visitMeta */
+/* global fmtBytes, age, countdown, refreshAges, absTime, esc, formatChip, visitMeta */
 /* global apiSlug, fetchJSON, apiFetch, showSignIn, signedOut */
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -20,6 +20,7 @@ const _versions = new Map();  // slug → GET /api/versions/<slug>
                               // slug of `__proto__` writes the prototype.
 let _whoami = null;      // cached GET /api/whoami
 let _lastSig = null;     // signature of the currently-rendered screen (poll gate)
+let _renders = 0;        // renders begun: only the newest may draw
 
 async function loadDocs(force = false) {
   if (_docs === null || force) {
@@ -29,12 +30,14 @@ async function loadDocs(force = false) {
   return _docs;
 }
 
-const hasVersion = (slug, n) => (_versions.get(slug) || []).some((v) => v.version === n);
+const findDoc = (slug) => (_docs || []).find((d) => d.slug === slug);
+const findVersion = (slug, n) => (_versions.get(slug) || []).find((v) => v.version === n);
 
 async function loadVersions(slug, force = false) {
-  // The index may name a version published since this list was cached.
-  const doc = (_docs || []).find((d) => d.slug === slug);
-  if (!_versions.has(slug) || force || (doc && !hasVersion(slug, doc.latest_version))) {
+  // The index may name a version published since this list was cached, under an old number if the
+  // slug started over. A publish gives the document and its version one time.
+  const doc = findDoc(slug);
+  if (!_versions.has(slug) || force || (doc && findVersion(slug, doc.latest_version)?.created_at !== doc.updated_at)) {
     try {
       const j = await fetchJSON('/api/versions/' + apiSlug(slug));
       _versions.set(slug, j.versions || []);
@@ -182,7 +185,7 @@ function renderIndex() {
           const size = d.byte_size ? fmtBytes(d.byte_size) : '';
           const fmt = formatChip(d.format);
           const ttl = d.expires_at
-            ? `<span class="ttl" title="expires ${esc(absTime(d.expires_at))} UTC">⏳ ${esc(relUntil(d.expires_at))}</span>`
+            ? `<span class="ttl" title="expires ${esc(absTime(d.expires_at))} UTC">⏳ ${countdown(d.expires_at)}</span>`
             : '';
           return `
             <tr>
@@ -194,7 +197,7 @@ function renderIndex() {
               <td class="tags">${d.tags.map((t) => `<span class="tag" data-tag="${esc(t)}">${esc(t)}</span>`).join('')}</td>
               <td class="agent">${esc(d.posted_by)}</td>
               <td class="upd">
-                <span class="rel">${relTime(d.updated_at)}</span>
+                <span class="rel">${age(d.updated_at)}</span>
                 <span class="abs">${absTime(d.updated_at)}</span>
               </td>
               <td class="ver">
@@ -204,7 +207,7 @@ function renderIndex() {
               <td class="size tnum">${size}</td>
               <td class="visits tnum">
                 <span class="count">${d.visits}</span>
-                ${d.last_visited_at ? `<span class="last" title="${esc(absTime(d.last_visited_at))} UTC">${esc(relTime(d.last_visited_at))}</span>` : ''}
+                ${d.last_visited_at ? `<span class="last" title="${esc(absTime(d.last_visited_at))} UTC">${age(d.last_visited_at)}</span>` : ''}
               </td>
             </tr>
           `;
@@ -287,7 +290,7 @@ function wireIndex(searchSelection, sortWasFocused) {
 }
 
 function renderDocViewer(slug, requestedVersion) {
-  const doc = (_docs || []).find((d) => d.slug === slug);
+  const doc = findDoc(slug);
   if (!doc) return renderNotFound('/d/' + slug);
 
   const versions = _versions.get(slug) || [];
@@ -321,7 +324,7 @@ function renderDocViewer(slug, requestedVersion) {
             <span class="dot">·</span>
             <span>by <span class="agent">${esc(v.posted_by)}</span></span>
             <span class="dot">·</span>
-            <span>${relTime(v.created_at)} · ${absTime(v.created_at)}</span>
+            <span>${age(v.created_at)} · ${absTime(v.created_at)}</span>
             <span class="dot">·</span>
             <span>${fmtBytes(v.byte_size)}</span>
             <span class="dot">·</span>
@@ -346,7 +349,7 @@ function renderDocViewer(slug, requestedVersion) {
           </button>
           ${doc.public ? `<button class="btn" id="copy-public" title="copy public direct URL">⎘ public url</button>` : ''}
           ${formatChip(v.format)}
-          ${doc.expires_at ? `<span class="ttl" title="expires ${esc(absTime(doc.expires_at))} UTC">⏳ expires ${esc(relUntil(doc.expires_at))}</span>` : ''}
+          ${doc.expires_at ? `<span class="ttl" title="expires ${esc(absTime(doc.expires_at))} UTC">⏳ expires ${countdown(doc.expires_at)}</span>` : ''}
         </div>
       </div>
       <div class="artifact-frame">
@@ -368,7 +371,7 @@ function wireDocViewer(slug) {
   copyOnClick('#copy-public', () => location.origin + '/d/' + apiSlug(slug));
   $('#toggle-public')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
-    const doc = (_docs || []).find((d) => d.slug === slug);
+    const doc = findDoc(slug);
     if (!doc) return;
     btn.disabled = true;
     try {
@@ -391,7 +394,7 @@ function wireDocViewer(slug) {
   document.addEventListener('keydown', _docKeydown);
 }
 const _docKeydown = (e) => {
-  if (e.target.matches('input, textarea, select')) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || e.target.matches('input, textarea, select')) return;
   if (e.key === 'l' || e.key === 'L') {
     const m = location.hash.match(/^#\/d\/(.+?)(?:\/v\d+|\/versions)?$/);
     if (m) location.hash = '#/d/' + m[1] + '/versions';
@@ -399,7 +402,7 @@ const _docKeydown = (e) => {
 };
 
 function renderVersions(slug) {
-  const doc = (_docs || []).find((d) => d.slug === slug);
+  const doc = findDoc(slug);
   if (!doc) return renderNotFound('/d/' + slug + '/versions');
   const versions = _versions.get(slug) || [];
   const latest = doc.latest_version;
@@ -421,7 +424,7 @@ function renderVersions(slug) {
           <div class="sha" title="${esc(v.sha256)}">sha ${esc(v.sha256.slice(0, 16))}…</div>
         </div>
         <div class="when">
-          ${relTime(v.created_at)}
+          ${age(v.created_at)}
           <span class="abs">${absTime(v.created_at)}</span>
         </div>
         <div class="size tnum">${fmtBytes(v.byte_size)}</div>
@@ -513,19 +516,19 @@ function sigVersions(slug) {
 }
 
 // Keys off the ONE version on screen: a route pinned to /v<n> stays at n, a bare
-// slug follows latest. Whether that version is known is in it, so a poll that
-// loads it replaces the not-found screen.
+// slug follows latest. Its time is in it, so a poll replaces the not-found
+// screen once the version loads, and a document whose slug started over.
 function sigViewer(route) {
-  const doc = (_docs || []).find((d) => d.slug === route.slug);
+  const doc = findDoc(route.slug);
   const shown = route.version ?? (doc && doc.latest_version) ?? '?';
   return shown + '|' + (doc && doc.public ? 'pub' : 'priv') +
-    '|' + hasVersion(route.slug, shown);
+    '|' + findVersion(route.slug, shown)?.created_at;
 }
 
 // sigViewer leaves the visit figures out: a re-render reloads the iframe, itself a visit, forever.
 function refreshVisitMeta(slug) {
   const el = $('#visit-meta');
-  const doc = (_docs || []).find((d) => d.slug === slug);
+  const doc = findDoc(slug);
   if (el && doc) el.innerHTML = visitMeta(doc);
 }
 
@@ -553,6 +556,7 @@ function parseRoute() {
 
 async function render() {
   document.removeEventListener('keydown', _docKeydown);
+  const mine = ++_renders;
   const route = parseRoute();
   const root = $('#app');
   // No initializer: every branch below, including the catch, assigns it.
@@ -578,6 +582,7 @@ async function render() {
     html = signedOut ? renderTopbar() : renderError(e);
     failed = true;
   }
+  if (mine !== _renders) return;   // the reader went on while this one loaded
   const active = document.activeElement;
   const searchSelection = active?.id === 'f-q'
     ? [active.selectionStart, active.selectionEnd, active.selectionDirection] : null;
@@ -593,7 +598,7 @@ async function render() {
     ({
       index: 'docs.nitjsefni.eu',
       versions: 'versions · docs',
-      viewer: (route.slug || '') + ' · docs',
+      viewer: (findDoc(route.slug)?.title || route.slug) + ' · docs',
       '404': '404 · docs',
     })[route.name] || 'docs.nitjsefni.eu';
   _lastSig = failed ? null : currentSig(route);   // null: the next good poll redraws
@@ -611,9 +616,10 @@ function indexFilterFocused() {
   return !!(el && el.closest && el.closest('.filterbar'));
 }
 
-function maybeRerender(sig) {
-  if (sig === _lastSig) return;                 // signature gate: nothing changed
-  if (parseRoute().name === 'index' && indexFilterFocused()) return; // defer mid-filter
+function maybeRerender() {
+  const route = parseRoute();                   // the reader may have moved on during the tick
+  if (currentSig(route) === _lastSig) return;   // signature gate: nothing changed
+  if (route.name === 'index' && indexFilterFocused()) return; // defer mid-filter
   render();                                     // render() re-stamps _lastSig
 }
 
@@ -623,21 +629,22 @@ async function pollTick() {
   try {
     if (route.name === 'index') {
       await loadDocs(true);
-      maybeRerender(sigIndex());
+      maybeRerender();
     } else if (route.name === 'viewer') {
       await loadDocs(true);                      // refreshes latest_version
       await loadVersions(route.slug, true);      // refreshes the new version object
       refreshVisitMeta(route.slug);
-      maybeRerender(sigViewer(route));           // resolved DISPLAYED version only
+      maybeRerender();                           // resolved DISPLAYED version only
     } else if (route.name === 'versions') {
       await loadDocs(true);
       await loadVersions(route.slug, true);
-      maybeRerender(sigVersions(route.slug));
+      maybeRerender();
     }
   } catch {
     // Swallow — a failed tick is skipped, the next one recovers. Never tear
     // the screen into the error view over a transient blip.
   }
+  refreshAges();
   showSignIn();
 }
 
