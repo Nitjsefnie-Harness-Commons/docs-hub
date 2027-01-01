@@ -52,7 +52,7 @@ img { max-width: 100%; }
 
 def render_markdown(source: bytes, title: str) -> str:
     # Undecodable bytes become U+FFFD so a mis-encoded upload still reads.
-    body = _MD.render(source.decode("utf-8", "replace"))
+    body = _MD.render(source.decode("utf-8-sig", "replace"))
     return (
         "<!doctype html>\n<html lang=\"en\">\n<head>\n"
         "<meta charset=\"utf-8\">\n"
