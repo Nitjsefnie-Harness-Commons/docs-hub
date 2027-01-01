@@ -1,7 +1,11 @@
 """`get --text-only`: code blocks keep their layout, labels keep their own line."""
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 
-from docs_hub_cli import cli
+from docs_hub_cli._text import html_to_text
 
 pytestmark = pytest.mark.portable
 
@@ -16,7 +20,7 @@ pytestmark = pytest.mark.portable
     ("<h2>a <pre>b\n  c</pre></h2>", "## a b c\n"),
 ], ids=["indentation", "blank-lines", "markup", "empty", "hidden", "heading"])
 def test_a_code_block_comes_out_as_it_is(html, text):
-    assert cli.html_to_text(html.encode()) == text
+    assert html_to_text(html.encode()) == text
 
 
 @pytest.mark.parametrize("html", [
@@ -26,5 +30,13 @@ def test_a_code_block_comes_out_as_it_is(html, text):
     "<table><caption>Found by</caption>A waterfall</table>",
 ])
 def test_a_label_stands_on_its_own_line(html):
-    lines = cli.html_to_text(html.encode()).splitlines()
+    lines = html_to_text(html.encode()).splitlines()
     assert [line for line in lines if line] == ["Found by", "A waterfall"]
+
+
+def test_starting_the_client_loads_no_module_that_only_one_command_needs():
+    probe = "import sys, docs_hub_cli.cli; print(*sys.modules)"
+    # -S: a site hook of the environment may load any module itself.
+    loaded = subprocess.check_output([sys.executable, "-S", "-c", probe], text=True, timeout=60,
+                                     cwd=Path(__file__).resolve().parents[1])
+    assert {"html.parser", "mimetypes", "uuid"}.isdisjoint(loaded.split())

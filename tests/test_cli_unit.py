@@ -1,7 +1,6 @@
 """Unit cover for `docs_hub_cli`, in-process, with the transport faked."""
-# protected-access: the module-private helpers ARE the units under test here —
-#   html_to_text, _multipart, _qs_escape, _base_url, _api_key, _request. The
-#   alternative is to widen the CLI's public surface to suit its test file.
+# protected-access: the module-private helpers (_multipart, _qs_escape, _base_url,
+#   _api_key, _request) ARE the units under test here.
 # redefined-outer-name: a pytest fixture is requested by writing its own name
 #   as a parameter; pylint reads every such parameter as shadowing.
 # too-few-public-methods: _Stdout is a two-attribute stand-in for a stream.
@@ -17,6 +16,7 @@ from unittest import mock
 import pytest
 
 from docs_hub_cli import _settings, cli
+from docs_hub_cli._text import html_to_text
 
 pytestmark = pytest.mark.portable
 # Port 9 (discard): nothing listens. A test that reaches a socket must fail as a
@@ -76,18 +76,18 @@ def _main(monkeypatch, transport, *argv):
 def test_text_only_drops_script_and_style_content():
     html = (b"<style>body{color:red}</style><p>kept</p>"
             b"<script>var x = 'dropped';</script>")
-    assert cli.html_to_text(html) == "kept\n"
+    assert html_to_text(html) == "kept\n"
 
 
 def test_text_only_drops_head_and_title():
     html = b"<html><head><title>Title</title></head><body><p>body</p></body></html>"
-    assert cli.html_to_text(html) == "body\n"
+    assert html_to_text(html) == "body\n"
 
 
 def test_text_only_breaks_at_block_tags():
     # A block tag emits a newline at both start and end; three or more collapse to two.
     html = b"<h1>one</h1><p>two</p><ul><li>three</li><li>four</li></ul>"
-    assert cli.html_to_text(html) == "# one\n\ntwo\n\nthree\n\nfour\n"
+    assert html_to_text(html) == "# one\n\ntwo\n\nthree\n\nfour\n"
 
 
 @pytest.mark.parametrize("html, expected", [
@@ -97,20 +97,14 @@ def test_text_only_breaks_at_block_tags():
     (b"<h4>four</h4>", "#### four\n"),
     (b"<h5>five</h5>", "##### five\n"),
     (b"<h6>six &amp; <em>more</em></h6>", "###### six & more\n"),
-])
-def test_text_only_marks_heading_levels(html, expected):
-    assert cli.html_to_text(html) == expected
-
-
-@pytest.mark.parametrize("html, expected", [
     (b"<h2>\nAlpha\nBeta\n</h2>", "## Alpha Beta\n"),
     (b"<h1>Alpha<br>Beta <b>bold\r\nlabel</b></h1>",
      "# Alpha Beta **bold label**\n"),
     (b"<p>before\nbody</p><h6>\r\n Alpha\tBeta\r\n</h6><p>after\nbody</p>",
      "before\nbody\n\n###### Alpha Beta\n\nafter\nbody\n"),
 ])
-def test_text_only_keeps_headings_on_one_line(html, expected):
-    assert cli.html_to_text(html) == expected
+def test_text_only_marks_heading_levels_on_one_line(html, expected):
+    assert html_to_text(html) == expected
 
 
 @pytest.mark.parametrize("html, expected", [
@@ -125,12 +119,6 @@ def test_text_only_keeps_headings_on_one_line(html, expected):
     (b"<b>one</b>**<b>two</b>", "**one******two**\n"),
     (b"<h2>a <b>bold</b> heading</h2>", "## a **bold** heading\n"),
     (b"</b><strong>kept</strong>", "**kept**\n"),
-])
-def test_text_only_marks_bold_runs(html, expected):
-    assert cli.html_to_text(html) == expected
-
-
-@pytest.mark.parametrize("html, expected", [
     (b"<p>before<b><strong></strong></b> after</p>", "before after\n"),
     (b"<b><strong></strong></b><b>word</b>", "**word**\n"),
     (b"<b>word</b><strong><b></b></strong>", "**word**\n"),
@@ -139,14 +127,14 @@ def test_text_only_marks_bold_runs(html, expected):
     (b"<b><template>hidden</template></b>", ""),
     (b"<p>**<b><strong></strong></b> after</p>", "** after\n"),
 ])
-def test_text_only_keeps_empty_bold_runs_invisible(html, expected):
-    assert cli.html_to_text(html) == expected
+def test_text_only_marks_bold_runs_that_hold_text(html, expected):
+    assert html_to_text(html) == expected
 
 
 def test_text_only_drops_markers_inside_skipped_content():
     html = (b"<head><h1>hidden</h1><b>hidden</b></head>"
             b"<b>kept<template><strong>hidden</strong></template> text</b>")
-    assert cli.html_to_text(html) == "**kept text**\n"
+    assert html_to_text(html) == "**kept text**\n"
 
 
 def test_text_only_separates_table_cells():
@@ -154,28 +142,28 @@ def test_text_only_separates_table_cells():
     html = (b"<table><tr><th>load</th><th></th></tr>"
             b"<tr><td><b>8.0s</b></td><td><b>0.06s</b><td>x</table>"
             b"<template><td>hidden</td></template>")
-    assert cli.html_to_text(html) == (
+    assert html_to_text(html) == (
         "| load |\n\n| **8.0s** | **0.06s** | x\n")
 
 
 def test_text_only_collapses_whitespace_and_blank_runs():
     html = b"<p>a   \t  b</p><div></div><div></div><div></div><p>c</p>"
-    assert cli.html_to_text(html) == "a b\n\nc\n"
+    assert html_to_text(html) == "a b\n\nc\n"
 
 
 def test_text_only_of_an_empty_document_is_the_empty_string():
-    assert cli.html_to_text(b"") == ""
-    assert cli.html_to_text(b"<div>  </div>") == ""
+    assert html_to_text(b"") == ""
+    assert html_to_text(b"<div>  </div>") == ""
 
 
 def test_text_only_tolerates_an_unbalanced_skip_end_tag():
     # A stray </script> must not drive _skip_depth negative, which would swallow the rest of the
     # document.
-    assert cli.html_to_text(b"</script><p>still here</p>") == "still here\n"
+    assert html_to_text(b"</script><p>still here</p>") == "still here\n"
 
 
 def test_text_only_decodes_invalid_utf8_without_raising():
-    assert cli.html_to_text(b"<p>caf\xff</p>") == "caf�\n"
+    assert html_to_text(b"<p>caf\xff</p>") == "caf�\n"
 
 
 def test_multipart_carries_every_field_and_the_file():
