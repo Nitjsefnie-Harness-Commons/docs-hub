@@ -6,16 +6,10 @@
 //   #/d/<slug>/versions → version history
 
 /* global fmtBytes, relTime, relUntil, absTime, esc, formatChip, visitMeta */
+/* global apiSlug, fetchJSON, apiFetch, showSignIn, signedOut */
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
-
-// A slug reaches this file from the URL hash, so it is attacker-controllable
-// even though the server only ever mints slugs matching [a-z0-9/_-]. Encode it
-// per SEGMENT — '/' is a legitimate separator inside a slug — before putting it
-// in a URL, so a crafted one cannot append a query string or a fragment to a
-// request the reader's browser makes with the reader's cookie.
-const apiSlug = (slug) => String(slug).split('/').map(encodeURIComponent).join('/');
 
 // ─────────────────────────── data layer ───────────────────────────
 
@@ -26,28 +20,6 @@ const _versions = new Map();  // slug → GET /api/versions/<slug>
                               // slug of `__proto__` writes the prototype.
 let _whoami = null;      // cached GET /api/whoami
 let _lastSig = null;     // signature of the currently-rendered screen (poll gate)
-
-async function fetchJSON(url, retries = 2) {
-  // Retry transient failures (server restart races, momentary network blips)
-  // before bubbling. 5xx retries; 4xx falls through immediately.
-  let lastErr;
-  for (let i = 0; i <= retries; i++) {
-    try {
-      const r = await fetch(url, { headers: { accept: 'application/json' } });
-      if (r.ok) return r.json();
-      if (r.status >= 500 && i < retries) {
-        lastErr = new Error(url + ' → ' + r.status);
-      } else {
-        throw new Error(url + ' → ' + r.status);
-      }
-    } catch (e) {
-      lastErr = e;
-      if (i === retries) throw e;
-    }
-    await new Promise((res) => setTimeout(res, 250 * (i + 1)));
-  }
-  throw lastErr;
-}
 
 async function loadDocs(force = false) {
   if (_docs === null || force) {
@@ -66,7 +38,8 @@ async function loadVersions(slug, force = false) {
     try {
       const j = await fetchJSON('/api/versions/' + apiSlug(slug));
       _versions.set(slug, j.versions || []);
-    } catch {
+    } catch (e) {
+      if (signedOut) throw e;
       // On a forced refresh failure, keep whatever we already had rather
       // than clobbering it to []. Only seed [] on a true first-load failure.
       if (!_versions.has(slug)) _versions.set(slug, []);
@@ -75,10 +48,10 @@ async function loadVersions(slug, force = false) {
   return _versions.get(slug);
 }
 
-async function loadWhoami() {
-  if (_whoami === null) {
+async function loadWhoami(force = false) {
+  if (_whoami === null || force) {
     try { _whoami = await fetchJSON('/api/whoami'); }
-    catch { _whoami = { user_id: null }; }
+    catch { _whoami = _whoami || { user_id: null }; }
   }
   return _whoami;
 }
@@ -398,7 +371,7 @@ function wireDocViewer(slug) {
     if (!doc) return;
     btn.disabled = true;
     try {
-      const r = await fetch('/api/doc/' + apiSlug(slug) + '/public', {
+      const r = await apiFetch('/api/doc/' + apiSlug(slug) + '/public', {
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: 'application/json' },
         body: JSON.stringify({ public: !doc.public }),
@@ -407,19 +380,13 @@ function wireDocViewer(slug) {
         await loadDocs(true);   // drop the stale flag from the cached list
         render();
       }
+      showSignIn();
     } finally {
       btn.disabled = false;
     }
   });
-  const iframe = $('#artifact');
-  if (iframe) {
-    iframe.addEventListener('load', () => {
-      try {
-        const t = iframe.contentDocument && iframe.contentDocument.title;
-        if (t) document.title = t + ' · docs';
-      } catch { /* cross-origin fallback: keep the slug title */ }
-    });
-  }
+  // After the session ends the frame gets the sign-in page, which cannot sign in from there.
+  $('#artifact')?.addEventListener('load', () => loadWhoami(true).then(showSignIn));
   document.addEventListener('keydown', _docKeydown);
 }
 const _docKeydown = (e) => {
@@ -591,6 +558,7 @@ async function render() {
   const root = $('#app');
   // No initializer: every branch below, including the catch, assigns it.
   let html;
+  let failed = false;
   try {
     await loadWhoami();
     if (route.name === 'index') {
@@ -608,13 +576,15 @@ async function render() {
       html = renderNotFound();
     }
   } catch (e) {
-    html = renderError(e);
+    html = signedOut ? renderTopbar() : renderError(e);
+    failed = true;
   }
   const active = document.activeElement;
   const searchSelection = active?.id === 'f-q'
     ? [active.selectionStart, active.selectionEnd, active.selectionDirection] : null;
   const sortWasFocused = active?.matches('button[data-sort]') ? active.dataset.sort : null;
   root.innerHTML = html;
+  showSignIn();
   switch (route.name) {
     case 'index':    wireIndex(searchSelection, sortWasFocused); break;
     case 'versions': wireVersions(); break;
@@ -627,7 +597,7 @@ async function render() {
       viewer: (route.slug || '') + ' · docs',
       '404': '404 · docs',
     })[route.name] || 'docs.nitjsefni.eu';
-  _lastSig = currentSig(route);
+  _lastSig = failed ? null : currentSig(route);   // null: the next good poll redraws
 }
 
 // ─────────────────────────── poll loop ───────────────────────────
@@ -669,6 +639,7 @@ async function pollTick() {
     // Swallow — a failed tick is skipped, the next one recovers. Never tear
     // the screen into the error view over a transient blip.
   }
+  showSignIn();
 }
 
 function startPolling() {

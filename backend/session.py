@@ -8,9 +8,10 @@ import os
 import re
 import secrets
 import time
+from urllib.parse import urlsplit
 
 from starlette.requests import Request
-from starlette.responses import JSONResponse, RedirectResponse
+from starlette.responses import JSONResponse, RedirectResponse, Response
 
 from backend import docs_repo
 from backend.settings import required
@@ -23,6 +24,25 @@ _PUBLIC_PATHS = {"/health", "/login", "/logout", "/privacy"}
 
 # /d/<slug>/v<n> stays auth-gated even for public docs.
 _VERSION_PATH = re.compile(r"^/d/.+/v\d+$")
+
+# Where a sign-in may lead: a document's own address or its page in the SPA.
+_NEXT = re.compile(r"/(?:#/)?d/[a-z0-9_/-]+")
+
+
+def safe_next(path: str) -> str:
+    return path if _NEXT.fullmatch(path) else "/"
+
+
+def _from_elsewhere(request: Request) -> bool:
+    """A change that another origin or a sandboxed document asks for with the
+    reader's cookie. A browser that sends no Sec-Fetch-Site still sends Origin."""
+    if request.method in ("GET", "HEAD"):
+        return False
+    site = request.headers.get("sec-fetch-site")
+    if site is not None:
+        return site not in ("same-origin", "none")
+    origin = request.headers.get("origin")
+    return origin is not None and urlsplit(origin).netloc != request.headers.get("host")
 
 
 def _secret() -> bytes:
@@ -70,6 +90,14 @@ def has_valid_api_key(request: Request) -> bool:
     return bool(expected) and bool(got) and hmac.compare_digest(got, expected)
 
 
+def _unauthorized(path: str) -> Response:
+    if path.startswith("/api/"):
+        return JSONResponse({"ok": False, "error": "Unauthorized"}, status_code=401)
+    target = safe_next(path)
+    return RedirectResponse("/login" if target == "/" else f"/login?next={target}",
+                            status_code=302)
+
+
 async def auth_middleware(request: Request, call_next):
     path = request.url.path
     if path in _PUBLIC_PATHS:
@@ -83,6 +111,9 @@ async def auth_middleware(request: Request, call_next):
     cookie = request.cookies.get(SESSION_COOKIE_NAME, "")
     user_id = verify_session_token(cookie) if cookie else None
     if user_id is not None:
+        if _from_elsewhere(request):
+            return JSONResponse({"ok": False, "error": "cross-site request refused"},
+                                status_code=403)
         request.state.principal = "human"
         request.state.user_id = user_id
         return await call_next(request)
@@ -94,9 +125,7 @@ async def auth_middleware(request: Request, call_next):
             request.state.user_id = None
             return await call_next(request)
 
-    if path.startswith("/api/"):
-        return JSONResponse({"ok": False, "error": "Unauthorized"}, status_code=401)
-    return RedirectResponse("/login", status_code=302)
+    return _unauthorized(path)
 
 
 DELETE_TOKEN_TTL = 300  # seconds

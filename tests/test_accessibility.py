@@ -28,45 +28,6 @@ def test_login_labels_name_their_inputs(label: str, name: str) -> None:
     assert target[1] == input_id[1]
 
 
-@pytest.mark.parametrize("name", ["project", "agent", "tag"])
-def test_index_labels_name_their_selects(name: str) -> None:
-    labels = re.findall(rf'<label\b([^>]*)>{name}</label>', _SCRIPT)
-    assert len(labels) == 1, f"{name} needs a label element"
-    target = re.search(r'\sfor="([^"]+)"', labels[0])
-    assert target is not None, f"{name} label needs a non-empty for attribute"
-    assert len(re.findall(rf'<select\b[^>]*\sid="f-{name}"[^>]*>', _SCRIPT)) == 1
-    assert target[1] == f"f-{name}"
-    assert f'<span class="label">{name}</span>' not in _SCRIPT
-    assert '<span class="label">search</span>' in _SCRIPT
-
-
-@pytest.mark.parametrize("key, label", [
-    ("title", "Title / Slug"), ("project", "Project"), ("tags", "Tags"),
-    ("agent", "Agent"), ("updated", "Updated"), ("version", "Ver"), ("size", "Size"),
-    ("visits", "Visits"),
-])
-def test_index_sort_heading_has_a_native_button(key: str, label: str) -> None:
-    headers = _SCRIPT.split("const headers = [", 1)[1].split("];", 1)[0]
-    assert re.search(rf"key: '{key}',\s+label: '{label}'", headers)
-    template = _SCRIPT.split("const headHtml = headers", 1)[1].split("const rowHtml", 1)[0]
-    headings = re.findall(r"<th\b([^>]*)>(.*?)</th>", template, re.S)
-    assert len(headings) == 1
-    attributes, content = headings[0]
-    button = re.fullmatch(r'<button\b([^>]*)>(.*?)</button>', content, re.S)
-    assert button is not None, f"{label} needs a button inside its th"
-    assert 'data-sort="${h.key}"' in button[1]
-    assert 'type="button"' in button[1]
-    assert 'data-sort' not in attributes
-    assert button[2] == '${esc(h.label)}<span class="arrow">${glyph}</span>'
-
-
-def test_index_sort_buttons_keep_the_arrow_and_empty_row_span() -> None:
-    template = _SCRIPT.split("const headHtml = headers", 1)[1].split("const rowHtml", 1)[0]
-    assert "FILTER.sort === h.key" in template
-    assert "FILTER.sortDir === 'asc' ? '▲' : '▼'" in template
-    assert '<td colspan="${headers.length}">' in _SCRIPT
-
-
 def test_index_sort_buttons_inherit_the_heading_style() -> None:
     rules = re.findall(r"^\.docs-table thead th button\s*\{([^}]+)\}", _STYLES, re.M)
     assert len(rules) == 1

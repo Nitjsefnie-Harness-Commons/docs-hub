@@ -654,82 +654,10 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 0; }
 .notfound .path .prompt { color: var(--accent); margin-right: 4px; opacity: .7; }
 .notfound .actions { display: flex; gap: 8px; justify-content: center; }
 
-/* ── Tweaks panel ── */
-.tw-panel {
-  position: fixed;
-  right: 18px;
-  bottom: 18px;
-  width: 260px;
-  background: var(--panel);
-  border: 1px solid var(--border-2);
-  border-radius: 10px;
-  box-shadow: 0 18px 40px rgba(0,0,0,0.45), 0 1px 0 var(--border);
-  z-index: 100;
-  font-size: 12px;
-  overflow: hidden;
-}
-.tw-panel header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 12px;
-  background: var(--elev);
-  border-bottom: 1px solid var(--border);
-}
-.tw-panel header .ttl {
-  font-weight: 600;
-  font-size: 11.5px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--text);
-}
-.tw-panel header .x {
-  background: transparent;
-  border: 0;
-  color: var(--text-faint);
-  cursor: pointer;
-  font-size: 14px;
-  line-height: 1;
-  padding: 2px 4px;
-}
-.tw-panel header .x:hover { color: var(--text); }
-.tw-panel .body { padding: 12px; display: grid; gap: 14px; }
-.tw-group .glabel {
-  font-size: 10px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--text-faint);
-  margin-bottom: 6px;
-}
-.tw-seg {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 4px;
-}
-.tw-seg button {
-  background: var(--elev);
-  border: 1px solid var(--border);
-  color: var(--text-dim);
-  border-radius: 5px;
-  padding: 6px 4px;
-  font-family: var(--font);
-  font-size: 11px;
-  cursor: pointer;
-}
-.tw-seg button.on {
+/* ── The session has ended ── */
+.signed-out {
+  padding: 10px 22px;
   background: var(--accent-soft);
-  border-color: var(--accent-line);
-  color: var(--accent);
+  border-bottom: 1px solid var(--accent-line);
 }
-.tw-swatches { display: flex; gap: 6px; }
-.tw-swatches button {
-  width: 26px; height: 26px;
-  border-radius: 50%;
-  border: 2px solid var(--border);
-  cursor: pointer;
-  padding: 0;
-  background-clip: padding-box;
-}
-.tw-swatches button.on { border-color: var(--text); }
-
-
+.signed-out a { margin-left: 8px; font-weight: 600; }

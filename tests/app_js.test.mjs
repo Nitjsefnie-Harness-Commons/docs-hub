@@ -107,6 +107,59 @@ test('the index shows the visit count and the last visit', async (t) => {
   assert.deepEqual(titles(), ['Unread', 'Q4 plan']);
 });
 
+test('the index names its filters and gives each column a sort button', async (t) => {
+  const dom = await loadPage('#/');
+  t.after(() => dom.window.close());
+  const { document } = dom.window;
+  for (const name of ['project', 'agent', 'tag']) {
+    assert.equal(document.getElementById(`f-${name}`).labels[0].textContent, name);
+  }
+  const heads = () => [...document.querySelectorAll('th > button[type="button"][data-sort]')]
+    .map((button) => button.textContent);
+  assert.deepEqual(heads(), ['Title / Slug▼', 'Project▼', 'Tags▼', 'Agent▼', 'Updated▼', 'Ver▼', 'Size▼', 'Visits▼']);
+  document.querySelector('button[data-sort="title"]').click();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(heads()[0], 'Title / Slug▲');
+});
+
+const unauthorized = () => Promise.resolve(new Response('{"ok":false}', { status: 401 }));
+
+test('an expired session asks for a new sign-in instead of denying the document exists', async (t) => {
+  const dom = await loadPage('#/');
+  t.after(() => dom.window.close());
+  const { document, location } = dom.window;
+  const { fetch } = dom.window;
+  dom.window.fetch = unauthorized;
+  location.hash = '#/d/plans/q4';
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const app = document.getElementById('app');
+  assert.doesNotMatch(app.textContent, /No artifact under that slug|Couldn't load/);
+  assert.equal(app.querySelector('a[href^="/login"]').getAttribute('href'), '/login?next=%2F%23%2Fd%2Fplans%2Fq4');
+  dom.window.fetch = fetch;
+  await dom.window.pollTick();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.ok(document.getElementById('artifact'), 'the document opens once the session is back');
+  assert.equal(document.getElementById('signed-out'), null);
+});
+
+for (const [name, act] of [
+  ['a poll', (window) => window.pollTick()],
+  ['the public button', (window) => window.document.getElementById('toggle-public').click()],
+  ['a frame', (window) => window.document.getElementById('artifact').dispatchEvent(new window.Event('load'))],
+]) {
+  test(`${name} that finds the session expired says so above the document`, async (t) => {
+    const dom = await loadPage('#/d/plans/q4');
+    t.after(() => dom.window.close());
+    const { document } = dom.window;
+    const frame = document.getElementById('artifact');
+    dom.window.fetch = unauthorized;
+    await act(dom.window);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(document.querySelectorAll('#signed-out a[href^="/login"]').length, 1);
+    assert.equal(document.getElementById('artifact'), frame, 'the document stays');
+  });
+}
+
 test('a poll tick refreshes the index when only the visit figures changed', async (t) => {
   const api = structuredClone(API);
   const dom = await loadPage('#/', api);
