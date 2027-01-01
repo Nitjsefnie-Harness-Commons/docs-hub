@@ -47,15 +47,16 @@ def _verify_credentials(user_id: int, password: str) -> bool:
 
 
 _LOGIN_HTML = """<!DOCTYPE html>
-<html lang="en"><head><meta charset="UTF-8"><title>Sign in - docs</title>
+<html lang="en"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in - docs</title>
 <style>
  body{{background:#0b0d10;color:#dde;font-family:sans-serif;display:flex;
    align-items:center;justify-content:center;min-height:100vh;margin:0}}
  form{{background:#14181d;padding:24px 28px;border:1px solid #25303c;
-   border-radius:8px;min-width:320px}}
+   border-radius:8px;box-sizing:border-box;width:min(378px,100%)}}
  h1{{margin:0 0 16px;font-size:18px;color:#9bd}}
  label{{display:block;margin:10px 0 4px;font-size:12px;color:#8aa}}
- input{{width:100%;box-sizing:border-box;padding:8px 10px;background:#0e1216;
+ input{{width:100%;box-sizing:border-box;padding:8px 10px;font-size:16px;background:#0e1216;
    color:#dde;border:1px solid #25303c;border-radius:4px}}
  button{{margin-top:18px;width:100%;padding:10px;background:#1f6f9c;color:#fff;
    border:0;border-radius:4px;font-weight:600;cursor:pointer}}

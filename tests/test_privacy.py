@@ -111,18 +111,12 @@ def test_absent_when_path_is_a_fifo(tmp_path, monkeypatch):
         os.close(writer)
 
 
-def test_sign_in_form_links_the_notice(tmp_path, monkeypatch):
+def test_sign_in_form_links_the_notice_also_after_a_refusal(tmp_path, monkeypatch):
     monkeypatch.setenv(ENV, _notice_file(tmp_path, "# Notice fixture\n"))
-    login = _client().get("/login")
-    assert login.status_code == 200
-    assert LOGIN_LINK in _login_form(login.content)
-
-
-def test_invalid_credentials_response_links_the_notice(tmp_path, monkeypatch):
-    monkeypatch.setenv(ENV, _notice_file(tmp_path, "# Notice fixture\n"))
-    r = _client().post("/login", data={"user_id": "1", "password": "fixture-not-it"})
-    assert r.status_code == 401
-    assert LOGIN_LINK in _login_form(r.content)
+    refused = _client().post("/login", data={"user_id": "1", "password": "fixture-not-it"})
+    for r, status in ((_client().get("/login"), 200), (refused, 401)):
+        assert r.status_code == status
+        assert LOGIN_LINK in _login_form(r.content)
 
 
 def test_anonymous_public_html_doc_gains_the_link_before_its_last_body_close(tmp_path, monkeypatch):
@@ -190,13 +184,14 @@ def test_stored_blob_is_untouched_by_the_anonymous_view(tmp_path, monkeypatch):
         assert f.read() == body
 
 
-def test_keyed_reader_gets_the_document_verbatim(tmp_path, monkeypatch):
+def test_keyed_and_signed_in_readers_get_the_document_verbatim(tmp_path, monkeypatch):
     monkeypatch.setenv(ENV, _notice_file(tmp_path, "# Notice fixture\n"))
-    body = b"<h1>agent view</h1></body>"
+    body = b"<h1>own view</h1></body>"
+    assert LINK in _anon_public_doc("pub/ownview", body).content
     c = _client()
-    assert _publish(c, "pub/agentview", body=body).status_code == 200
-    assert _set_public(c, "pub/agentview", True, KEY).status_code == 200
-    assert c.get("/d/pub/agentview", headers=KEY).content == body
+    assert c.get("/d/pub/ownview", headers=KEY).content == body
+    c.cookies.set("session", session.make_session_token(1))
+    assert c.get("/d/pub/ownview").content == body
 
 
 def test_anonymous_public_v_tail_slug_gets_the_injected_link(tmp_path, monkeypatch):
@@ -205,16 +200,6 @@ def test_anonymous_public_v_tail_slug_gets_the_injected_link(tmp_path, monkeypat
     r = _anon_public_doc(slug="a/vx", body=b"<html><body><h1>vt</h1></body></html>")
     assert r.status_code == 200
     assert r.content.endswith(LINK + b"</body></html>")
-
-
-def test_signed_in_reader_gets_the_document_verbatim(tmp_path, monkeypatch):
-    monkeypatch.setenv(ENV, _notice_file(tmp_path, "# Notice fixture\n"))
-    body = b"<h1>human view</h1></body>"
-    c = _client()
-    assert _publish(c, "pub/humanview", body=body).status_code == 200
-    assert _set_public(c, "pub/humanview", True, KEY).status_code == 200
-    c.cookies.set("session", session.make_session_token(1))
-    assert c.get("/d/pub/humanview").content == body
 
 
 def test_privacy_subpaths_stay_gated_even_when_configured(tmp_path, monkeypatch):
