@@ -13,7 +13,7 @@ function keepFocus(redraw) {
   redraw();
   const next = document.querySelector(same) || document.querySelector('.nav-arrows button');
   next?.focus({ preventScroll: true });
-  if (caret) next?.setSelectionRange(...caret);
+  if (next?.id === 'f-q') next.setSelectionRange(...caret);
 }
 
 let _saying;

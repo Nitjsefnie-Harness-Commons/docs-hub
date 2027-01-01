@@ -55,12 +55,11 @@ async function loadPage(t, hash, api = API) {
   return dom.window;
 }
 
-test('filtering preserves the search caret and selection', async (t) => {
-  const { document, Event } = await loadPage(t, '#/');
+test('filtering preserves the search caret and selection, and Forward to a document works from there', async (t) => {
+  const { document, Event, location } = await loadPage(t, '#/');
   let field = document.getElementById('f-q');
   field.focus();
-  const edits = [['xplan', [1, 1, 'none'], 0], ['plan', [1, 3, 'backward'], 1]];
-  for (const [value, range, matches] of edits) {
+  for (const [value, range, matches] of [['xplan', [1, 1, 'none'], 0], ['plan', [1, 3, 'backward'], 1]]) {
     field.value = value;
     field.setSelectionRange(...range);
     field.dispatchEvent(new Event('input', { bubbles: true }));
@@ -70,6 +69,9 @@ test('filtering preserves the search caret and selection', async (t) => {
     assert.deepEqual([field.selectionStart, field.selectionEnd, field.selectionDirection], range);
     assert.equal(document.querySelectorAll('.docs-table a.t').length, matches);
   }
+  location.hash = '#/d/plans/q4';
+  await until(() => document.title === 'Q4 plan · docs');
+  assert.deepEqual([document.title, document.activeElement.id], ['Q4 plan · docs', 'title']);
 });
 
 for (const [name, hash] of [['the empty hash', ''], ['the hash', '#/']]) {
@@ -115,8 +117,7 @@ test('the index names its filters and gives each column a sort button', async (t
   }
   const sorted = () => [...document.querySelectorAll('th[aria-sort]')].map((th) => [th.textContent, th.getAttribute('aria-sort')]);
   assert.deepEqual(sorted(), [['Updated▼', 'descending']]);
-  const heads = () => [...document.querySelectorAll('th > button[type="button"][data-sort]')]
-    .map((button) => button.textContent);
+  const heads = () => [...document.querySelectorAll('th > button[type="button"][data-sort]')].map((button) => button.textContent);
   assert.deepEqual(heads(), ['Title / Slug▼', 'Project▼', 'Tags▼', 'Agent▼', 'Updated▼', 'Ver▼', 'Size▼', 'Visits▼']);
   document.querySelector('button[data-sort="title"]').click();
   await pause();
@@ -186,8 +187,7 @@ test('a filter says how many documents it leaves once the typing pauses', async 
   assert.equal(status.textContent, '0 of 1 docs');
   document.getElementById('clear-filters').click();
   await until(() => status.textContent !== '0 of 1 docs');
-  assert.equal(status.textContent, '1 of 1 docs');
-  assert.equal(document.activeElement.id, 'f-q');
+  assert.deepEqual([status.textContent, document.activeElement.id], ['1 of 1 docs', 'f-q']);
 });
 
 test('the focus and the spoken status follow the reader through a document', async (t) => {
