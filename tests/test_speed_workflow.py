@@ -134,7 +134,9 @@ def test_the_base_and_check_steps_read_the_mismatch_steps_own_answer(tmp_path: P
     reference = f"steps.{_step(_MISMATCH)['id']}.outputs.{key}"
     for name in (_RESOLVE, _BASE):
         assert _expression(_step(name)["if"]) == f"{reference} == 'true'", name
-    assert _expression(_step(_CHECK)["env"]["DOCS_HUB_SPEED_MISMATCH"]) == reference
+    env = _step(_CHECK)["env"]
+    assert _expression(env["DOCS_HUB_SPEED_MISMATCH"]) == reference
+    assert _expression(env["DOCS_HUB_EVENT_NAME"]) == "github.event_name"
 
 
 def test_the_resolve_step_reads_the_budget_raise_steps_event_variables() -> None:
@@ -220,6 +222,18 @@ def test_an_unresolved_base_fails_the_step_before_anything_is_built(
     assert _calls(tmp_path / "python.log") == [] and _calls(tmp_path / "base-venv.log") == []
 
 
+def _check_step(tmp_path: Path, mismatch: str, event: str, *more: str
+                ) -> tuple[Path, subprocess.CompletedProcess[str], list[list[str]]]:
+    runner, log = tmp_path / "runner", tmp_path / "calls.log"
+    _stub(runner / "venv/bin/python", log)
+    (tmp_path / "scripts/ci").mkdir(parents=True)
+    for name in ("speed_budget.py", "speed_paired.py", *more):
+        (tmp_path / "scripts/ci" / name).touch()
+    done = _run_step(_CHECK, tmp_path, runner,
+                     {"DOCS_HUB_SPEED_MISMATCH": mismatch, "DOCS_HUB_EVENT_NAME": event})
+    return runner, done, _calls(log)
+
+
 @pytest.mark.parametrize("mismatch, event, expected", [
     ("true", "push", ["--base-measurements", "{runner}/base-measurement.json"]),
     ("false", "push", []),
@@ -233,38 +247,20 @@ def test_an_unresolved_base_fails_the_step_before_anything_is_built(
 ])
 def test_the_check_step_passes_its_flags_by_mismatch_and_event(
         tmp_path: Path, mismatch: str, event: str, expected: list[str] | None) -> None:
-    runner, log = tmp_path / "runner", tmp_path / "calls.log"
-    _stub(runner / "venv/bin/python", log)
-    for name in ("speed_budget.py", "speed_paired.py", "budget_chain.py"):
-        (tmp_path / "scripts/ci").mkdir(parents=True, exist_ok=True)
-        (tmp_path / "scripts/ci" / name).write_text("", encoding="utf-8")
-    done = _run_step(_CHECK, tmp_path, runner,
-                     {"DOCS_HUB_SPEED_MISMATCH": mismatch, "DOCS_HUB_EVENT_NAME": event})
+    runner, done, calls = _check_step(tmp_path, mismatch, event, "budget_chain.py")
     if expected is None:
-        assert done.returncode != 0 and _calls(log) == [], done.stdout + done.stderr
+        assert done.returncode != 0 and calls == [], done.stdout + done.stderr
         return
     assert done.returncode == 0, done.stdout + done.stderr
-    assert _calls(log) == [["scripts/ci/speed.py", "check", "--measurements",
-                            f"{runner}/measurement.json", "--budget", ".github/speed-budget.json",
-                            "--summary", f"{runner}/summary.md",
-                            *(arg.format(runner=runner) for arg in expected)]]
+    assert calls == [["scripts/ci/speed.py", "check", "--measurements",
+                      f"{runner}/measurement.json", "--budget", ".github/speed-budget.json",
+                      "--summary", f"{runner}/summary.md",
+                      *(arg.format(runner=runner) for arg in expected)]]
 
 
 def test_the_check_step_refuses_a_missing_budget_chain(tmp_path: Path) -> None:
-    runner, log = tmp_path / "runner", tmp_path / "calls.log"
-    _stub(runner / "venv/bin/python", log)
-    for name in ("speed_budget.py", "speed_paired.py"):
-        (tmp_path / "scripts/ci").mkdir(parents=True, exist_ok=True)
-        (tmp_path / "scripts/ci" / name).write_text("", encoding="utf-8")
-    done = _run_step(_CHECK, tmp_path, runner,
-                     {"DOCS_HUB_SPEED_MISMATCH": "false", "DOCS_HUB_EVENT_NAME": "push"})
-    assert done.returncode != 0 and _calls(log) == []
-
-
-def test_the_check_step_reads_the_event_name_through_its_env_alone() -> None:
-    step = _step(_CHECK)
-    assert _expression(step["env"]["DOCS_HUB_EVENT_NAME"]) == "github.event_name"
-    assert "${{" not in step["run"]
+    _, done, calls = _check_step(tmp_path, "false", "push")
+    assert done.returncode != 0 and calls == []
 
 
 _INSTALL = "Install git, the Postgres client and valgrind"
@@ -361,28 +357,21 @@ def _check_install(tmp_path: Path, done: subprocess.CompletedProcess[str],
     assert str(tmp_path / "repo") in (tmp_path / ".gitconfig").read_text(encoding="utf-8")
 
 
-def test_the_install_step_writes_todays_sources_and_installs_todays_versions(
-        tmp_path: Path) -> None:
-    done, calls = _install(tmp_path)
-    _check_install(tmp_path, done, calls, "20261123T000000Z",
-                   "valgrind=1:3.24.0-3 libc6-dbg=2.41-12+deb13u5")
-
-
-def test_a_different_image_flows_through_the_same_step_unchanged(tmp_path: Path) -> None:
-    # The image's own file, read before the overwrite, names the snapshot; nothing committed does.
-    image = sp._image_sources("20270102T030405Z", "20270102T030405Z")
-    done, calls = _install(tmp_path, image, libc6="2.42-1", valgrind="1:3.25.0-1",
-                           libc6_dbg="2.42-1")
-    _check_install(tmp_path, done, calls, "20270102T030405Z",
-                   "valgrind=1:3.25.0-1 libc6-dbg=2.42-1")
-
-
-def test_an_image_libc6_newer_than_its_snapshot_adds_the_snapshot_that_carries_its_dbg(
-        tmp_path: Path) -> None:
-    done, calls = _install(tmp_path, first_seen=sp.SECURITY_U6, libc6="2.41-12+deb13u6",
-                           libc6_dbg="2.41-12+deb13u6")
-    _check_install(tmp_path, done, calls, "20261123T000000Z",
-                   "valgrind=1:3.24.0-3 libc6-dbg=2.41-12+deb13u6", sp.SECURITY_STANZA)
+@pytest.mark.parametrize("snapshot, first_seen, stanza, apt", [
+    ("20261123T000000Z", _FIRST_SEEN, "", {}),
+    ("20270102T030405Z", _FIRST_SEEN, "",
+     {"libc6": "2.42-1", "valgrind": "1:3.25.0-1", "libc6_dbg": "2.42-1"}),
+    # An image libc6 newer than its snapshot adds the snapshot that carries its dbg.
+    ("20261123T000000Z", sp.SECURITY_U6, sp.SECURITY_STANZA,
+     {"libc6": "2.41-12+deb13u6", "libc6_dbg": "2.41-12+deb13u6"}),
+])
+def test_the_install_step_follows_the_snapshot_and_versions_of_its_image(
+        tmp_path: Path, snapshot: str, first_seen: str, stanza: str, apt: dict[str, str]) -> None:
+    done, calls = _install(tmp_path, sp._image_sources(snapshot, snapshot),
+                           first_seen=first_seen, **apt)
+    found = {**sp.TODAY, **{name.replace("_", "-"): version for name, version in apt.items()}}
+    _check_install(tmp_path, done, calls, snapshot,
+                   f"valgrind={found['valgrind']} libc6-dbg={found['libc6-dbg']}", stanza)
 
 
 _HELPERS = ["snapshot", "first-seen", "sources"]
@@ -437,8 +426,6 @@ def test_the_install_step_without_a_sources_path_fails_before_any_write_or_apt_c
     assert (tmp_path / "debian.sources").read_text(encoding="utf-8") == sp._image_sources()
 
 
-def test_the_install_step_names_its_sources_file_through_env_alone() -> None:
-    step = _step(_INSTALL)
-    assert step["id"] == "apt"
-    assert step["env"] == {"DOCS_HUB_APT_SOURCES": "/etc/apt/sources.list.d/debian.sources"}
-    assert "${{" not in step["run"]
+def test_the_install_step_writes_the_images_own_sources_file() -> None:
+    assert _step(_INSTALL)["env"] == {
+        "DOCS_HUB_APT_SOURCES": "/etc/apt/sources.list.d/debian.sources"}

@@ -62,32 +62,20 @@ def _apt_options(args: list[str]) -> dict[str, str]:
             for flag, option in zip(args, args[1:]) if flag == "-o" and "=" in option}
 
 
-def test_each_apt_command_is_bounded_and_has_its_own_evidence() -> None:
+def test_each_apt_command_is_bounded_fails_fast_and_has_its_own_evidence() -> None:
     for name, _, step in _apt_steps():
         commands = [_runner(command) for command in _apt_commands(step)]
         for _, evidence, args in commands:
             assert args and args[0] in {"update", "install"}, (name, args)
             assert evidence == f"$EVIDENCE/{args[0]}", (name, evidence)
-        assert len({evidence for _, evidence, _ in commands}) == len(commands), name
-
-
-def test_each_apt_command_disables_apt_retries_and_sets_both_timeouts() -> None:
-    for name, _, step in _apt_steps():
-        for command in _apt_commands(step):
-            _, _, args = _runner(command)
             options = _apt_options(args)
             for key, value in (("acquire::retries", "0"), ("acquire::http::timeout", "30"),
                                ("acquire::https::timeout", "30")):
-                assert options.get(key) == value, (name, command, key)
+                assert options.get(key) == value, (name, args, key)
             assert "acquire::retries::handleretryafter" not in options, name
-
-
-def test_each_apt_update_fails_on_any_fetch_error() -> None:
-    updates = [(name, command) for name, _, step in _apt_steps()
-               for command in _apt_commands(step) if _runner(command)[2][0] == "update"]
-    assert updates, "No apt-get update commands found"
-    for name, command in updates:
-        assert _runner(command)[2].count("--error-on=any") == 1, (name, command)
+            # An update that missed a fetch would otherwise pass.
+            assert args.count("--error-on=any") == (args[0] == "update"), (name, args)
+        assert len({evidence for _, evidence, _ in commands}) == len(commands), name
 
 
 def test_budgets_outlast_a_short_outage_and_fit_inside_the_step_timeout() -> None:

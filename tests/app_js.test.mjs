@@ -109,15 +109,68 @@ test('the index shows the visit count and the last visit', async (t) => {
 
 test('the index names its filters and gives each column a sort button', async (t) => {
   const { document } = await loadPage(t, '#/');
-  for (const name of ['project', 'agent', 'tag']) {
-    assert.equal(document.getElementById(`f-${name}`).labels[0].textContent, name);
+  for (const [id, name] of [['q', 'search'], ['project', 'project'], ['agent', 'agent'], ['tag', 'tag']]) {
+    assert.equal(document.getElementById(`f-${id}`).labels[0].textContent, name);
   }
+  const sorted = () => [...document.querySelectorAll('th[aria-sort]')].map((th) => [th.textContent, th.getAttribute('aria-sort')]);
+  assert.deepEqual(sorted(), [['Updated▼', 'descending']]);
   const heads = () => [...document.querySelectorAll('th > button[type="button"][data-sort]')]
     .map((button) => button.textContent);
   assert.deepEqual(heads(), ['Title / Slug▼', 'Project▼', 'Tags▼', 'Agent▼', 'Updated▼', 'Ver▼', 'Size▼', 'Visits▼']);
   document.querySelector('button[data-sort="title"]').click();
   await pause();
   assert.equal(heads()[0], 'Title / Slug▲');
+  assert.deepEqual(sorted(), [['Title / Slug▲', 'ascending']]);
+});
+
+test('the search ignores a trailing space, case and accents', async (t) => {
+  const api = structuredClone(API);
+  api['/api/list'].docs.push({ ...API['/api/list'].docs[0], slug: 'notes/cafe', title: 'Café résumé' });
+  const { document, Event } = await loadPage(t, '#/', api);
+  for (const [text, found] of [['plan ', ['Q4 plan']], ['RESUME', ['Café résumé']], ['notes/CAFÉ', ['Café résumé']], [' ', ['Q4 plan', 'Café résumé']]]) {
+    const field = document.getElementById('f-q');
+    field.value = text;
+    field.dispatchEvent(new Event('input'));
+    await pause();
+    assert.deepEqual([...document.querySelectorAll('a.t')].map((a) => a.textContent), found, text);
+  }
+});
+
+test('a redraw of the index leaves the focus on the control that had it', async (t) => {
+  const api = structuredClone(API);
+  const { document, Event, pollTick } = await loadPage(t, '#/', api);
+  const row = 'tr[data-slug="plans/q4"] ';
+  const acts = {
+    '#f-project': (el) => { el.value = 'hub'; el.dispatchEvent(new Event('change')); },
+    [row + '.tag']: (el) => el.click(),
+    [row + 'a.t']: pollTick, [row + 'a.v']: pollTick, [row + 'a.hist']: pollTick, 'a.brand': pollTick,
+  };
+  for (const [selector, act] of Object.entries(acts)) {
+    const before = document.querySelector(selector);
+    before.focus();
+    api['/api/list'].docs[0].visits++;
+    await act(before);
+    await pause();
+    assert.notEqual(document.querySelector(selector), before, selector);
+    assert.equal(document.activeElement, document.querySelector(selector), selector);
+  }
+  assert.equal(document.querySelector('td.visits .count').textContent, '9', 'six polls or choices, each with a visit');
+  assert.equal(document.querySelector(row + '.tag').getAttribute('aria-pressed'), 'true');
+  assert.equal(document.getElementById('f-tag').value, 'plan');
+});
+
+test('a poll redraws the list under a filter in use and leaves the filter itself', async (t) => {
+  const api = structuredClone(API);
+  const { document, pollTick } = await loadPage(t, '#/', api);
+  const filter = document.getElementById('f-project');
+  filter.focus();
+  api['/api/list'].docs.push({ ...API['/api/list'].docs[0], slug: 'plans/q5', title: 'Q5 plan' });
+  await pollTick();
+  assert.equal(document.activeElement, filter);
+  assert.match(document.querySelector('.filterbar .count').textContent, /2 \/ 2/);
+  document.querySelector('button[data-sort="title"]').click();
+  await pause();
+  assert.deepEqual([...document.querySelectorAll('a.t')].map((a) => a.textContent), ['Q4 plan', 'Q5 plan']);
 });
 
 const unauthorized = () => Promise.resolve(new Response('{"ok":false}', { status: 401 }));
@@ -158,6 +211,7 @@ for (const [name, act] of [
 test('the viewer names the document in the tab and links to it on its own, where all of it prints', async (t) => {
   const { document } = await loadPage(t, '#/d/plans/q4');
   assert.equal(document.title, 'Q4 plan · docs');
+  assert.equal(document.getElementById('artifact').title, 'Q4 plan');
   assert.ok(document.querySelector('.docchrome a[href="/d/plans/q4/v2"]'));
 });
 
@@ -181,15 +235,6 @@ test('a link in a framed document leaves the frame unless it stays in the docume
   assert.equal(targetAfterClick('<a href="/d/b">x</a>', '<base target="_blank">'), null);
 });
 
-test('a poll tick refreshes the index when only the visit figures changed', async (t) => {
-  const api = structuredClone(API);
-  const { document, pollTick } = await loadPage(t, '#/', api);
-  api['/api/list'].docs[0].visits = 4;
-  await pollTick();
-  await pause();
-  assert.equal(document.querySelector('td.visits .count').textContent, '4');
-});
-
 test('a poll tick updates the viewer visit figures without reloading the iframe', async (t) => {
   const api = structuredClone(API);
   Object.assign(api['/api/list'].docs[0], { visits: 0, last_visited_at: null });
@@ -211,13 +256,13 @@ test('a document republished since its last view opens at its new version', asyn
   const api = structuredClone(API);
   const { document, location, pollTick } = await loadPage(t, '#/d/plans/q4', api);
   location.hash = '#/';
-  await pause();
+  await until(() => document.querySelector('a.t'));
   api['/api/list'].docs[0].latest_version = 3;
   api['/api/versions/plans/q4'].versions.unshift({ ...API['/api/versions/plans/q4'].versions[0], version: 3 });
   await pollTick();
   await pause();
   document.querySelector('a.t').click();
-  await pause();
+  await until(() => document.getElementById('artifact'));
   assert.equal(document.getElementById('artifact')?.getAttribute('src'), '/d/plans/q4/v3');
 });
 

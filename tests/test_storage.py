@@ -10,37 +10,25 @@ def test_valid_slugs():
         assert storage.is_valid_slug(s), s
 
 
-def test_invalid_slugs():
-    for s in ("", "/lead", "trail/", "../etc", "Up", "a b", "a..b", "-lead"):
-        assert not storage.is_valid_slug(s), s
-
-
-def test_invalid_slugs_cover_every_traversal_shape():
-    # CodeQL cannot see that is_valid_slug sanitizes blob_path's os.path.join (py/path-injection);
-    # these inputs would make the alert real if the regex loosened.
-    for s in ("../etc/passwd", "a/../../b", "/absolute", "a/./b", "..",
-              "a\\..\\b", "a%2f..%2fb", "a\x00b", "~/x", "a//b", " a"):
-        assert not storage.is_valid_slug(s), s
-
-
-def test_blob_path_rejects_traversal():
-    for s in ("../etc/passwd", "/absolute", "a/../../b"):
+# CodeQL cannot see that is_valid_slug sanitizes blob_path's os.path.join (py/path-injection);
+# these inputs would make the alert real if the regex loosened.
+@pytest.mark.parametrize("slug", [
+    "", "/lead", "trail/", "../etc", "Up", "a b", "a..b", "-lead", "../etc/passwd", "a/../../b",
+    "/absolute", "a/./b", "..", "a\\..\\b", "a%2f..%2fb", "a\x00b", "~/x", "a//b", " a"])
+def test_no_call_takes_an_invalid_slug(slug):
+    assert not storage.is_valid_slug(slug)
+    for call in (lambda: storage.blob_path(slug, 1), lambda: storage.store_blob(slug, 1, b"x"),
+                 lambda: storage.delete_doc(slug)):
         with pytest.raises(ValueError):
-            storage.blob_path(s, 1)
+            call()
 
 
-def test_store_and_read_blob():
-    html = b"<!doctype html><h1>hi</h1>"
-    path, size, digest = storage.store_blob("analyst/doc", 1, html)
-    assert size == len(html)
-    assert digest == hashlib.sha256(html).hexdigest()
-    assert os.path.isfile(path)
-    assert storage.read_blob(path) == html
-
-
-def test_store_blob_rejects_bad_slug():
-    with pytest.raises(ValueError):
-        storage.store_blob("../evil", 1, b"x")
+@pytest.mark.parametrize("ext, body", [("html", b"<!doctype html><h1>hi</h1>"), ("md", b"# hi\n")])
+def test_store_and_read_blob(ext, body):
+    path, size, digest = storage.store_blob("analyst/doc", 1, body, ext=ext)
+    assert path.endswith(f"analyst/doc/v1.{ext}") and os.path.isfile(path)
+    assert (size, digest) == (len(body), hashlib.sha256(body).hexdigest())
+    assert storage.read_blob(path) == body
 
 
 def test_delete_doc_removes_dir():
@@ -130,20 +118,6 @@ def test_delete_doc_propagates_a_removal_failure(monkeypatch, call, kept):
 
 def test_delete_doc_missing_is_noop():
     storage.delete_doc("analyst/never-stored")  # must not raise
-
-
-def test_delete_doc_rejects_bad_slug():
-    with pytest.raises(ValueError):
-        storage.delete_doc("../evil")
-
-
-def test_store_blob_writes_the_requested_extension():
-    src = b"# hi\n"
-    path, size, digest = storage.store_blob("analyst/md", 1, src, ext="md")
-    assert path.endswith("analyst/md/v1.md")
-    assert size == len(src)
-    assert digest == hashlib.sha256(src).hexdigest()
-    assert storage.read_blob(path) == src
 
 
 def test_blob_path_rejects_an_unknown_extension():

@@ -19,14 +19,12 @@ function setSort(key) {
   }
 }
 
+// Without accents, case, or the space a phone keyboard adds after a word.
+const plain = (s) => s.trim().normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
 function applyFilters(docs) {
-  let out = docs.slice();
-  if (FILTER.q) {
-    const q = FILTER.q.toLowerCase();
-    out = out.filter(
-      (d) => d.title.toLowerCase().includes(q) || d.slug.toLowerCase().includes(q),
-    );
-  }
+  const q = plain(FILTER.q);
+  let out = docs.filter((d) => plain(d.title).includes(q) || d.slug.includes(q));
   if (FILTER.project) out = out.filter((d) => d.project === FILTER.project);
   if (FILTER.agent)   out = out.filter((d) => d.posted_by === FILTER.agent);
   if (FILTER.tag)     out = out.filter((d) => d.tags.includes(FILTER.tag));
