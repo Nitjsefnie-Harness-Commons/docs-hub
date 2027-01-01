@@ -1,3 +1,4 @@
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.app import app
@@ -11,9 +12,9 @@ def _client():
     return TestClient(app)
 
 
-def _publish(c, slug, body=b"<h1>x</h1>"):
+def _publish(c, slug, body=b"<h1>x</h1>", **extra):
     return c.post("/api/publish",
-                  data={"slug": slug, "title": slug, "from": "analyst"},
+                  data={"slug": slug, "title": slug, "from": "analyst", **extra},
                   files={"file": ("d.html", body, "text/html")}, headers=KEY)
 
 
@@ -25,14 +26,19 @@ def _set_public(c, slug, public, headers=KEY):
                   json={"public": public}, headers=headers)
 
 
+def _assert_gated(path):
+    r = _client().get(path, follow_redirects=False)
+    assert r.status_code == 302
+    assert r.headers["location"].split("?")[0] == "/login"
+
+
 def test_anonymous_read_public_doc():
     c = _client()
     _publish(c, "pub/doc1", body=b"<h1>open</h1>")
     r = _set_public(c, "pub/doc1", True)
     assert r.status_code == 200, r.text
     assert r.json() == {"ok": True, "slug": "pub/doc1", "public": True}
-    anon = _client()  # no key, no cookie
-    r = anon.get("/d/pub/doc1")
+    r = _client().get("/d/pub/doc1")  # no key, no cookie
     assert r.status_code == 200
     assert r.content == b"<h1>open</h1>"
 
@@ -93,8 +99,7 @@ def test_public_flag_survives_republish():
     _publish(c, "pub/sticky", body=b"<h1>v1</h1>")
     _set_public(c, "pub/sticky", True)
     _publish(c, "pub/sticky", body=b"<h1>v2</h1>")
-    anon = _client()
-    r = anon.get("/d/pub/sticky")
+    r = _client().get("/d/pub/sticky")
     assert r.status_code == 200
     assert r.content == b"<h1>v2</h1>"
 
@@ -106,22 +111,18 @@ def test_toggle_back_to_private():
     assert _client().get("/d/pub/back").status_code == 200
     r = _set_public(c, "pub/back", False)
     assert r.json()["public"] is False
-    r = _client().get("/d/pub/back", follow_redirects=False)
-    assert r.status_code == 302
+    _assert_gated("/d/pub/back")
 
 
 def test_opaque_origin_artifact_cannot_make_victim_public():
     c = _client()
     assert _publish(c, "priv/victim").status_code == 200
     # A sandboxed artifact request carries no cookie authority.
-    anon = _client()
-    r = anon.post("/api/doc/priv/victim/public", json={"public": True},
-                  headers={"Origin": "null"})
+    r = _client().post("/api/doc/priv/victim/public", json={"public": True},
+                       headers={"Origin": "null"})
     assert r.status_code == 401
     assert "access-control-allow-origin" not in r.headers
-    r = anon.get("/d/priv/victim", follow_redirects=False)
-    assert r.status_code == 302
-    assert r.headers["location"].split("?")[0] == "/login"
+    _assert_gated("/d/priv/victim")
 
 
 def test_toggle_unknown_slug_404():
@@ -129,45 +130,22 @@ def test_toggle_unknown_slug_404():
     assert r.status_code == 404
 
 
-def test_keyed_v_tail_slug_renders_latest_not_422():
-    """`a/vx` is a latest slug, not the version route's 422 int_parsing."""
+# The first is no 422 of the version route, the second no version tail.
+@pytest.mark.parametrize("slug", ["a/vx", "a/v123/b"])
+def test_a_slug_with_a_v_segment_renders_latest(slug):
     c = _client()
-    body = b"<h1>v-tail latest</h1>"
-    assert _publish(c, "a/vx", body=body).status_code == 200
-    r = c.get("/d/a/vx", headers=KEY)
+    assert _publish(c, slug, body=b"<h1>latest</h1>").status_code == 200
+    r = c.get(f"/d/{slug}", headers=KEY)
     assert r.status_code == 200
-    assert r.content == body
+    assert r.content == b"<h1>latest</h1>"
 
 
-def test_mid_path_v_segment_slug_renders_latest():
-    """A mid-slug `/v<digits>` segment is slug text, not a version tail."""
+@pytest.mark.parametrize("version", ["9" * 4301, 2147483647 + 1, 2 ** 63],
+                         ids=["4301-digits", "above-int4", "2-to-the-63"])
+def test_a_version_out_of_range_is_404_not_500(version):
     c = _client()
-    body = b"<h1>mid-path v</h1>"
-    assert _publish(c, "a/v123/b", body=body).status_code == 200
-    r = c.get("/d/a/v123/b", headers=KEY)
-    assert r.status_code == 200
-    assert r.content == body
-
-
-def test_oversized_version_tail_is_404_not_500():
-    c = _client()
-    _publish(c, "cap/big", body=b"<h1>big</h1>")
-    r = c.get(f"/d/cap/big/v{'9' * 4301}", headers=KEY)
-    assert r.status_code == 404, r.text
-
-
-def test_version_above_int4_max_is_404_not_500():
-    c = _client()
-    _publish(c, "cap/one", body=b"<h1>one</h1>")
-    r = c.get(f"/d/cap/one/v{2147483647 + 1}", headers=KEY)
-    assert r.status_code == 404, r.text
-
-
-def test_version_at_2_to_the_63_is_404_not_500():
-    c = _client()
-    _publish(c, "cap/two", body=b"<h1>two</h1>")
-    r = c.get(f"/d/cap/two/v{2 ** 63}", headers=KEY)
-    assert r.status_code == 404, r.text
+    _publish(c, "cap/big")
+    assert c.get(f"/d/cap/big/v{version}", headers=KEY).status_code == 404
 
 
 def test_anonymous_oversized_version_tail_stays_gated():
@@ -175,9 +153,7 @@ def test_anonymous_oversized_version_tail_stays_gated():
     c = _client()
     _publish(c, "cap/pub", body=b"<h1>pub</h1>")
     assert _set_public(c, "cap/pub", True).status_code == 200
-    r = _client().get(f"/d/cap/pub/v{'9' * 4301}", follow_redirects=False)
-    assert r.status_code == 302
-    assert r.headers["location"].split("?")[0] == "/login"
+    _assert_gated(f"/d/cap/pub/v{'9' * 4301}")
 
 
 def test_public_v_digit_slug_past_the_cap_stays_gated():
@@ -186,9 +162,7 @@ def test_public_v_digit_slug_past_the_cap_stays_gated():
     slug = "cap/v" + "9" * 11
     _publish(c, slug, body=b"<h1>digit slug</h1>")
     assert _set_public(c, slug, True).status_code == 200
-    r = _client().get(f"/d/{slug}", follow_redirects=False)
-    assert r.status_code == 302
-    assert r.headers["location"].split("?")[0] == "/login"
+    _assert_gated(f"/d/{slug}")
 
 
 def test_keyed_eleven_digit_tail_renders_its_own_slug_latest():
@@ -207,10 +181,7 @@ def test_keyed_eleven_digit_tail_renders_its_own_slug_latest():
 def test_private_v_tail_slug_still_gated_anonymously():
     c = _client()
     _publish(c, "a/vx")
-    anon = _client()
-    r = anon.get("/d/a/vx", follow_redirects=False)
-    assert r.status_code == 302
-    assert r.headers["location"].split("?")[0] == "/login"
+    _assert_gated("/d/a/vx")
 
 
 def test_anonymous_api_doc_path_still_gated():
@@ -237,9 +208,7 @@ def test_list_includes_public_flag():
 
 def test_expired_public_doc_is_not_served_anonymously():
     c = _client()
-    c.post("/api/publish",
-           data={"slug": "pub/ttl", "title": "T", "from": "analyst", "ttl": "1h"},
-           files={"file": ("d.html", b"<h1>x</h1>", "text/html")}, headers=KEY)
+    _publish(c, "pub/ttl", ttl="1h")
     _set_public(c, "pub/ttl", True)
     assert _client().get("/d/pub/ttl").status_code == 200
     from backend import db
@@ -247,9 +216,7 @@ def test_expired_public_doc_is_not_served_anonymously():
         conn.execute("UPDATE docs SET expires_at = now() - interval '1 second' "
                      "WHERE slug=%s", ("pub/ttl",))
         conn.commit()
-    r = _client().get("/d/pub/ttl", follow_redirects=False)
-    assert r.status_code == 302
-    assert r.headers["location"].split("?")[0] == "/login"
+    _assert_gated("/d/pub/ttl")
 
 
 def test_anonymous_read_of_a_public_doc_counts():

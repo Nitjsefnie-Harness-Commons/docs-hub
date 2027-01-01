@@ -29,11 +29,7 @@ def test_publish_requires_key():
 
 def test_publish_then_read_roundtrip():
     c = _client()
-    r = c.post("/api/publish",
-               data={"slug": "analyst/demo", "title": "Demo", "tags": "x,y",
-                     "project": "p", "from": "analyst"},
-               files={"file": ("d.html", b"<h1>hello</h1>", "text/html")},
-               headers=KEY)
+    r = _publish(c, "analyst/demo", body=b"<h1>hello</h1>")
     assert r.status_code == 200, r.text
     assert r.json()["version"] == 1
     got = c.get("/api/doc/analyst/demo", headers=KEY)
@@ -46,9 +42,7 @@ def test_publish_then_read_roundtrip():
 def test_republish_and_version_history():
     c = _client()
     for body in (b"<h1>1</h1>", b"<h1>2</h1>"):
-        c.post("/api/publish",
-               data={"slug": "analyst/v", "title": "V", "from": "analyst"},
-               files={"file": ("d.html", body, "text/html")}, headers=KEY)
+        _publish(c, "analyst/v", body=body)
     assert c.get("/d/analyst/v", headers=KEY).content == b"<h1>2</h1>"
     assert c.get("/d/analyst/v/v1", headers=KEY).content == b"<h1>1</h1>"
     vs = c.get("/api/versions/analyst/v", headers=KEY).json()
