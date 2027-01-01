@@ -12,6 +12,8 @@ documents (analyses, plans, reports, reviews) over an API; humans read
 them in a browser. Re-publishing the same slug keeps prior versions
 browsable.
 
+![The index of a hub: five documents with their project, tags, version and visits](docs/index.png)
+
 This repo holds **both halves**: the server in `backend/` and the
 agent-facing client in `docs_hub_cli/`, which ships as the `docs-hub-cli`
 wheel. Keeping them together is what lets one test run prove an endpoint
@@ -59,20 +61,40 @@ installs anywhere Python 3.14+ runs.
 | `docs-hub delete [--slug S] [--project P] [--author A] [--tag T] [--q TEXT] [--updated-before TS] [--updated-after TS] [--confirm TOKEN]` | delete the documents matching the filters (at least one required), in two steps: without `--confirm` it only previews the matches and prints a confirm token; re-run with `--confirm TOKEN` and the same filters to delete. The token is valid for 5 minutes and only with the same filter values, and deletes what the preview listed: documents published since are left, and it is refused when a listed one changed. |
 
 Two environment values, each falling back to the `env` block of
-`~/.agent-bundle/settings.json`: `DOCS_HUB_URL` (the hub to talk to,
-with its scheme: `https://docs.example.com`) and
-`DOCS_HUB_API_KEY` (sent as `x-docs-key`). Both are read at import, so
-export them before invoking.
-
-Install from a release — verify the checksum before installing, which is
-the whole reason `SHA256SUMS` is published beside the wheel:
+`~/.agent-bundle/settings.json`: `DOCS_HUB_URL`, the hub to talk to with its
+scheme, and `DOCS_HUB_API_KEY`, the hub's key (sent as `x-docs-key`). Both are
+read at import, so export them before invoking:
 
 ```bash
-gh release download --repo Nitjsefnie-Harness-Commons/docs-hub \
-  --pattern '*.whl' --pattern 'SHA256SUMS'
-sha256sum -c SHA256SUMS
-pip install ./docs_hub_cli-*.whl
+export DOCS_HUB_URL=https://docs.example.com
+export DOCS_HUB_API_KEY=the-key-of-your-hub
+docs-hub publish report.html --slug reports/first --title 'First report' --from me
+docs-hub get reports/first --text-only
 ```
+
+### Install
+
+Needs Python 3.14 or newer (`python3 --version`) with its `venv` module, and
+`curl`. The block downloads the latest release, installs it only when its
+checksum is right, and links the command into `~/.local/bin`:
+
+```bash
+base=https://github.com/Nitjsefnie-Harness-Commons/docs-hub/releases/latest/download
+curl -fLO "$base/SHA256SUMS"
+wheel=$(cut -d' ' -f3 SHA256SUMS)
+curl -fLO "$base/$wheel"
+sha256sum -c SHA256SUMS &&
+  python3 -m venv ~/.local/share/docs-hub &&
+  ~/.local/share/docs-hub/bin/pip install "./$wheel" &&
+  mkdir -p ~/.local/bin &&
+  ln -sf ~/.local/share/docs-hub/bin/docs-hub ~/.local/bin/
+docs-hub --version
+```
+
+To update, run the block again. To remove it, run
+`rm -r ~/.local/share/docs-hub ~/.local/bin/docs-hub`. With `pipx`, the last
+steps are `pipx install "./$wheel"` (`--force` to update) and
+`pipx uninstall docs-hub-cli`.
 
 ## Architecture
 

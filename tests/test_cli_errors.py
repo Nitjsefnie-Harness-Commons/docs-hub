@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from docs_hub_cli import cli
+from docs_hub_cli import __version__, cli
 
 pytestmark = pytest.mark.portable
 
@@ -116,13 +116,17 @@ def test_list_validates_filtered_rows_before_printing(run_cli, capsys):
     _assert_invalid(run_cli, capsys, ("list", "--untagged"), body)
 
 
-def test_get_help_describes_heading_and_bold_markers(run_cli, capsys):
+@pytest.mark.parametrize("argv, parts", [
+    (("get", "--help"), ("heading", "#–######", "**bold**")),
+    (("--help",), ("list the documents", "print or save a document")),
+    (("--version",), (f"docs-hub {__version__}",)),
+])
+def test_help_and_version_say_what_is_there(run_cli, capsys, argv, parts):
     with pytest.raises(SystemExit) as exc:
-        run_cli("get", "--help")
+        run_cli(*argv)
     assert exc.value.code == 0
-    help_text = " ".join(capsys.readouterr().out.split())
-    assert "#" in help_text and "######" in help_text
-    assert "heading" in help_text and "**bold**" in help_text
+    text = " ".join(capsys.readouterr().out.split())
+    assert all(part in text for part in parts), text
 
 
 def test_a_hub_address_without_a_scheme_is_an_error_line(monkeypatch, capsys):

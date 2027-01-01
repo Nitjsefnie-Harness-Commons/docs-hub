@@ -51,12 +51,8 @@ def filter_server(monkeypatch):
     ("tags", ("project",)),
 ])
 def test_cli_filters_round_trip(filter_server, monkeypatch, command, filters, value):
-    argv = ["docs-hub", command]
-    expected = {}
-    for name in filters:
-        requested = f"{name}:{value}"
-        argv.extend([f"--{name}", requested])
-        expected[name] = [requested]
-    monkeypatch.setattr(sys, "argv", argv)
+    values = {name: f"{name}:{value}" for name in filters}
+    options = [part for name in filters for part in (f"--{name}", values[name])]
+    monkeypatch.setattr(sys, "argv", ["docs-hub", command, *options])
     assert cli.main() == 0
-    assert filter_server == [(f"/api/{command}", expected)]
+    assert filter_server == [(f"/api/{command}", {name: [values[name]] for name in filters})]
