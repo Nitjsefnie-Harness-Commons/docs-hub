@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
+from test_docs_repo import _backdate
 from backend.app import app
 from backend import db, docs_repo, session, storage, views
 
@@ -289,13 +290,6 @@ def test_list_and_versions_answer_304_until_something_changes():
         _publish(c, "etag/doc")
         changed = c.get(path, headers=seen)
         assert changed.status_code == 200 and changed.json() != first.json()
-
-
-def _backdate(slug):
-    with db.docs_conn() as c:
-        c.execute("UPDATE docs SET expires_at = now() - interval '1 second' "
-                  "WHERE slug=%s", (slug,))
-        c.commit()
 
 
 def test_expired_publish_removal_failure_returns_500(monkeypatch, caplog):
