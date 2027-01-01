@@ -97,9 +97,11 @@ test('the index shows the visit count and the last visit', async (t) => {
   assert.equal(cell('plans/unread').textContent.trim(), '0');
 
   const titles = () => [...document.querySelectorAll('a.t')].map((a) => a.textContent);
-  document.querySelector('button[data-sort="visits"]').click();
+  document.querySelector('button[data-sort="visits"]').focus();
+  document.activeElement.click();
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.deepEqual(titles(), ['Q4 plan', 'Unread']);
+  assert.equal(document.activeElement.dataset.sort, 'visits', 'the redraw keeps the focus');
   document.querySelector('button[data-sort="visits"]').click();
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.deepEqual(titles(), ['Unread', 'Q4 plan']);
