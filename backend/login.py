@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import time
 from threading import Lock
+from typing import Annotated
 
 from fastapi import APIRouter, Form, Query, Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
@@ -87,14 +88,14 @@ def _login_page(err: str, next_: str, status_code: int = 200) -> HTMLResponse:
 
 
 @router.get("/login")
-def login_page(next_: str = Query("", alias="next")) -> HTMLResponse:
+def login_page(next_: Annotated[str, Query(alias="next")] = "") -> HTMLResponse:
     return _login_page("", next_)
 
 
 @router.post("/login")
 async def login_post(request: Request, user_id: str = Form(""),
                      password: str = Form(""),
-                     next_: str = Form("", alias="next")) -> Response:
+                     next_: Annotated[str, Form(alias="next")] = "") -> Response:
     ip = request.client.host if request.client else "unknown"
     if _rate_limited(ip):
         return _login_page("Too many attempts.", next_, status_code=429)
