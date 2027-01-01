@@ -5,8 +5,8 @@
       "measured": 96.9
     },
     "javascript": {
-      "floor": 78.8,
-      "measured": 80.3,
+      "floor": 81.8,
+      "measured": 83.3,
       "cell": "ubuntu-latest-py3.15-pg17"
     }
   },

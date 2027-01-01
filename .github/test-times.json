@@ -104,6 +104,9 @@
       "tests/test_secrecy_check.py": [
         0.0
       ],
+      "tests/test_serving.py": [
+        0.0
+      ],
       "tests/test_session.py": [
         0.0
       ],
@@ -264,6 +267,9 @@
       "tests/test_secrecy_check.py": [
         0.0
       ],
+      "tests/test_serving.py": [
+        0.0
+      ],
       "tests/test_session.py": [
         0.0
       ],
@@ -287,7 +293,8 @@
       ],
       "tests/test_speed_pins.py": [
         0.42,
-        1.82
+        1.82,
+        2.43
       ],
       "tests/test_speed_rebaseline.py": [
         0.0
@@ -421,6 +428,9 @@
         0.0
       ],
       "tests/test_secrecy_check.py": [
+        0.0
+      ],
+      "tests/test_serving.py": [
         0.0
       ],
       "tests/test_session.py": [
@@ -580,7 +590,8 @@
         5.16,
         6.96,
         9.85,
-        7.23
+        7.23,
+        9.24
       ],
       "tests/test_cli_delete.py": [
         0.07
@@ -654,6 +665,9 @@
         0.79,
         2.69,
         0.7
+      ],
+      "tests/test_serving.py": [
+        0.24
       ],
       "tests/test_session.py": [
         0.04
@@ -783,7 +797,8 @@
         9.89,
         6.61,
         10.41,
-        6.61
+        6.61,
+        10.14
       ],
       "tests/test_budget_raise_chains.py": [
         24.51,
@@ -831,7 +846,8 @@
         5.76,
         3.53,
         5.57,
-        9.95
+        9.95,
+        9.86
       ],
       "tests/test_cli_delete.py": [
         0.06
@@ -901,6 +917,9 @@
       "tests/test_secrecy_check.py": [
         0.83
       ],
+      "tests/test_serving.py": [
+        0.14
+      ],
       "tests/test_session.py": [
         0.03
       ],
@@ -914,7 +933,8 @@
         5.24,
         5.87,
         3.48,
-        3.43
+        3.43,
+        5.45
       ],
       "tests/test_speed_gate.py": [
         0.69
@@ -1094,6 +1114,9 @@
       "tests/test_secrecy_check.py": [
         0.0
       ],
+      "tests/test_serving.py": [
+        0.0
+      ],
       "tests/test_session.py": [
         0.0
       ],
@@ -1253,6 +1276,9 @@
       "tests/test_secrecy_check.py": [
         0.0
       ],
+      "tests/test_serving.py": [
+        0.0
+      ],
       "tests/test_session.py": [
         0.0
       ],
@@ -1409,6 +1435,9 @@
         0.0
       ],
       "tests/test_secrecy_check.py": [
+        0.0
+      ],
+      "tests/test_serving.py": [
         0.0
       ],
       "tests/test_session.py": [
