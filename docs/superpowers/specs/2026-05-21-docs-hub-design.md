@@ -73,7 +73,7 @@ The "current" document is the row with `version = docs.latest_version`.
 ### Document identity
 
 A document is addressed by an **agent-chosen slug** (e.g.
-`analyst/2026-05-21-kvalita-coauthor-audit`). Slugs are validated to a
+`analyst/2026-05-21-example-coauthor-audit`). Slugs are validated to a
 safe charset (lowercase letters, digits, `-`, `_`, `/`). Re-publishing an
 existing slug creates `v(N+1)`; prior version files are never modified or
 deleted.
