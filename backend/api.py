@@ -1,6 +1,8 @@
 """/api/* routes."""
 from __future__ import annotations
 
+import hashlib
+
 from fastapi import APIRouter, Body, Form, Request, UploadFile
 from starlette.responses import HTMLResponse, JSONResponse, Response
 
@@ -17,6 +19,18 @@ def _require_agent(request: Request) -> JSONResponse | None:
         return JSONResponse({"ok": False, "error": "API key required"},
                             status_code=401)
     return None
+
+
+def _unless_current(request: Request, content: dict) -> Response:
+    """The JSON answer, or an empty 304 when the caller's copy is the same."""
+    answer = JSONResponse(content)
+    # Weak, because a proxy that compresses the answer makes it weak anyway.
+    etag = f'W/"{hashlib.sha256(answer.body).hexdigest()}"'
+    headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+    if etag in request.headers.get("if-none-match", ""):
+        return Response(status_code=304, headers=headers)
+    answer.headers.update(headers)
+    return answer
 
 
 def _given(tags: str, project: str, clear: str) -> tuple[list[str] | None, str | None]:
@@ -97,7 +111,7 @@ async def set_doc_public(slug: str, body: dict = Body(...)) -> JSONResponse:
 
 
 @router.get("/list")
-async def api_list(project: str = "", agent: str = "") -> JSONResponse:
+async def api_list(request: Request, project: str = "", agent: str = "") -> Response:
     docs = await run_db(docs_repo.list_docs, project or None, agent or None)
     for d in docs:
         d["updated_at"] = d["updated_at"].isoformat()
@@ -105,17 +119,17 @@ async def api_list(project: str = "", agent: str = "") -> JSONResponse:
             d["expires_at"] = d["expires_at"].isoformat()
         if d["last_visited_at"] is not None:
             d["last_visited_at"] = d["last_visited_at"].isoformat()
-    return JSONResponse({"ok": True, "docs": docs})
+    return _unless_current(request, {"ok": True, "docs": docs})
 
 
 @router.get("/versions/{slug:path}")
-async def api_versions(slug: str) -> JSONResponse:
+async def api_versions(request: Request, slug: str) -> Response:
     vs = await run_db(docs_repo.list_versions, slug)
     if not vs:
         return JSONResponse({"ok": False, "error": "not found"}, status_code=404)
     for v in vs:
         v["created_at"] = v["created_at"].isoformat()
-    return JSONResponse({"ok": True, "slug": slug, "versions": vs})
+    return _unless_current(request, {"ok": True, "slug": slug, "versions": vs})
 
 
 _FILTER_KEYS = ("slug", "project", "author", "tag", "q",

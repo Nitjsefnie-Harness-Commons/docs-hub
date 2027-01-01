@@ -68,6 +68,9 @@ invocation keeps working unchanged.
   `last_visited_at` over all versions. The SPA's `sigViewer` leaves them out,
   because a re-render reloads the iframe, which is itself a visit; a poll tick
   updates the viewer's figures in place.
+- Polling: an open page asks for `/api/list` and `/api/versions/<slug>` every
+  30 seconds. Both carry an ETag over their body and answer 304 with no body
+  when the browser's copy is current. A visit changes `/api/list`.
 - Served on local port 8084, behind nginx, Cloudflare-proxied.
 
 ## Development
