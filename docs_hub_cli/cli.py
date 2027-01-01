@@ -13,6 +13,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
+from . import __version__
 from ._settings import setting
 from ._text import html_to_text
 
@@ -338,9 +339,10 @@ def main() -> int:
             except (ValueError, OSError):
                 pass  # not a reconfigurable stream (redirected/piped)
     ap = argparse.ArgumentParser(description="docs-hub CLI")
+    ap.add_argument("--version", action="version", version=f"docs-hub {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    p = sub.add_parser("publish")
+    p = sub.add_parser("publish", help="publish a file as a new version of a document")
     p.add_argument("file")
     p.add_argument("--slug", required=True)
     p.add_argument("--title", required=True)
@@ -357,7 +359,7 @@ def main() -> int:
                         "extension (.md/.markdown → markdown)")
     p.set_defaults(func=cmd_publish)
 
-    p = sub.add_parser("get")
+    p = sub.add_parser("get", help="print or save a document")
     p.add_argument("slug")
     p.add_argument("--version", type=int, default=0)
     p.add_argument("-o", "--output", default="")
@@ -368,22 +370,22 @@ def main() -> int:
                         "text and passes through)")
     p.set_defaults(func=cmd_get)
 
-    p = sub.add_parser("list")
+    p = sub.add_parser("list", help="list the documents")
     p.add_argument("--project", default="")
     p.add_argument("--agent", default="")
     p.add_argument("--untagged", action="store_true",
                    help="only show docs with no tags")
     p.set_defaults(func=cmd_list)
 
-    p = sub.add_parser("versions")
+    p = sub.add_parser("versions", help="list the versions of one document")
     p.add_argument("slug")
     p.set_defaults(func=cmd_versions)
 
-    p = sub.add_parser("tags")
+    p = sub.add_parser("tags", help="list the tags in use with their counts")
     p.add_argument("--project", default="")
     p.set_defaults(func=cmd_tags)
 
-    p = sub.add_parser("delete")
+    p = sub.add_parser("delete", help="delete the documents matching the filters, after a preview")
     p.add_argument("--slug", default="", help="the document with exactly this slug")
     p.add_argument("--project", default="", help="documents of this project")
     p.add_argument("--author", default="", help="documents whose latest version this agent posted")

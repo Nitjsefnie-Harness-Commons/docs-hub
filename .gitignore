@@ -110,6 +110,7 @@ deploy/*
 # --- docs -------------------------------------------------------------
 !docs/
 docs/*
+!docs/index.png
 !docs/superpowers/
 docs/superpowers/*
 !docs/superpowers/plans/
