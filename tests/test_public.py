@@ -1,10 +1,10 @@
 from fastapi.testclient import TestClient
 
 from backend.app import app
+from backend.views import ARTIFACT_CSP
 from backend import session
 
 KEY = {"x-docs-key": "test-api-key"}
-ARTIFACT_CSP = "sandbox allow-scripts allow-modals allow-downloads"
 
 
 def _client():

@@ -338,6 +338,7 @@ function renderDocViewer(slug, requestedVersion) {
           </div>
           ${isStale ? `<a class="btn accent" href="#/d/${esc(slug)}">latest →</a>` : ''}
           <a class="btn" href="#/d/${esc(slug)}/versions">log <span class="kbd">L</span></a>
+          <a class="btn" href="/d/${esc(apiSlug(slug))}/v${v.version}" target="_blank" rel="noopener" title="the document on its own page, where all of it prints">open ↗</a>
           <button class="btn" id="copy-link" title="copy permalink">⎘ link</button>
           <button class="btn ${doc.public ? 'accent' : ''}" id="toggle-public"
                   title="${doc.public ? 'public — anyone can read /d/' + esc(slug) + ' without logging in; click to make private' : 'private — click to let anyone read /d/' + esc(slug)}">
@@ -349,7 +350,7 @@ function renderDocViewer(slug, requestedVersion) {
         </div>
       </div>
       <div class="artifact-frame">
-        <iframe id="artifact" sandbox="allow-scripts allow-downloads" allow="clipboard-write" src="/d/${esc(apiSlug(slug))}/v${v.version}"></iframe>
+        <iframe id="artifact" sandbox="allow-scripts allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation" allow="clipboard-write" src="/d/${esc(apiSlug(slug))}/v${v.version}"></iframe>
       </div>
     </div>
   `;
