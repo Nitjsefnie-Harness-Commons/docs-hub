@@ -73,9 +73,6 @@ def test_pool_construction_emits_no_deprecation_warning():
 
 def test_app_lifespan_closes_pools_on_shutdown():
     """The lifespan shutdown is the only hook that closes the pools on SIGTERM."""
-    from fastapi.testclient import TestClient
-    from backend.app import app
-
     with TestClient(app):
         docs = db.docs_pool()
         assert not docs.closed

@@ -23,8 +23,7 @@ logging.basicConfig(level=logging.INFO)
 async def lifespan(_app: FastAPI):
     purge_task: asyncio.Task | None = None
     try:
-        # Inside the try: a schema_check() failure must still close the pools. It comes first,
-        # because migrate() fails on an empty database without naming the schema file.
+        # In the try: a failure closes the pools. First: it names schema.sql.
         db.schema_check()
         db.migrate()
         purge_task = reaper.start()
