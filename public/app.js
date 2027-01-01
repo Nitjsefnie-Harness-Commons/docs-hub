@@ -6,7 +6,7 @@
 //   #/d/<slug>/versions → version history
 
 /* global fmtBytes, age, countdown, refreshAges, absTime, esc, formatChip, visitMeta */
-/* global apiSlug, fetchJSON, apiFetch, showSignIn, signedOut, FILTER, setSort, applyFilters */
+/* global apiSlug, fetchJSON, apiFetch, showSignIn, signedOut, FILTER, setSort, applyFilters, keepFocus */
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -239,22 +239,6 @@ function redrawDocsTable() {
   for (const part of ['.docs-table', '.filterbar .count']) $(part).replaceWith($(part, next));
   wireDocsTable();
   _lastSig = sigIndex();
-}
-
-// A redraw replaces every element: the focus goes to the new one in the same place.
-function keepFocus() {
-  const el = document.activeElement;
-  const attr = ['id', 'data-sort', 'data-tag', 'href', 'title'].find((name) => el?.hasAttribute(name));
-  if (!attr) return () => {};
-  const having = (name, value) => `[${name}=${JSON.stringify(value)}]`;
-  const row = el.closest('tr[data-slug]');
-  const same = (row ? having('data-slug', row.dataset.slug) + ' ' : '') + el.localName +
-    (el.classList.length ? '.' + el.classList[0] : '') + having(attr, el.getAttribute(attr));
-  const caret = el.id === 'f-q' ? [el.selectionStart, el.selectionEnd, el.selectionDirection] : null;
-  return () => {
-    $(same)?.focus({ preventScroll: true });
-    if (caret) $(same)?.setSelectionRange(...caret);
-  };
 }
 
 function renderDocViewer(slug, requestedVersion) {
@@ -549,9 +533,7 @@ async function render() {
     failed = true;
   }
   if (mine !== _renders) return;   // the reader went on while this one loaded
-  const restoreFocus = keepFocus();
-  root.innerHTML = html;
-  restoreFocus();
+  keepFocus(() => { root.innerHTML = html; });
   showSignIn();
   switch (route.name) {
     case 'index':    wireIndex(); break;
