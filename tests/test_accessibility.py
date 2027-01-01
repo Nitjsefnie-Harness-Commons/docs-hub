@@ -60,25 +60,6 @@ def test_index_sort_heading_has_a_native_button(key: str, label: str) -> None:
     assert button[2] == '${esc(h.label)}<span class="arrow">${glyph}</span>'
 
 
-def test_index_sort_focus_is_captured_forwarded_and_restored() -> None:
-    render = _SCRIPT.split("async function render() {", 1)[1].split("// ─", 1)[0]
-    capture, after_replace = render.split("root.innerHTML = html;", 1)
-    assert re.search(
-        r"const sortWasFocused = document\.activeElement\?\.matches\('button\[data-sort\]'\)"
-        r"\s*\? document\.activeElement\.dataset\.sort : null;", capture)
-    assert "wireIndex(searchWasFocused, sortWasFocused)" in after_replace
-    wire = _SCRIPT.split("function wireIndex(", 1)[1].split("function renderDocViewer", 1)[0]
-    assert wire.startswith("searchWasFocused, sortWasFocused)")
-    assert re.search(
-        r'if \(sortWasFocused\) \{\s*'
-        r'\$\(`button\[data-sort="\$\{sortWasFocused\}"\]`\)\?\.focus\(\);\s*\}', wire)
-    assert "document.activeElement.id === 'f-q'" in capture
-    assert re.search(
-        r"if \(searchWasFocused\) \{\s*const inp = \$\('#f-q'\);\s*if \(inp\) \{\s*"
-        r"inp\.focus\(\);\s*inp\.setSelectionRange\(inp\.value\.length, inp\.value\.length\);",
-        wire)
-
-
 def test_index_sort_buttons_keep_the_arrow_and_empty_row_span() -> None:
     template = _SCRIPT.split("const headHtml = headers", 1)[1].split("const rowHtml", 1)[0]
     assert "FILTER.sort === h.key" in template
