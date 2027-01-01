@@ -111,7 +111,7 @@ steps are `pipx install "./$wheel"` (`--force` to update) and
 
 | Path | Role |
 |------|------|
-| `backend/` | FastAPI app — `db`, `schema`, `storage`, `auth`, `session`, `docs_repo`, `login`, `api`, `views`, `app` |
+| `backend/` | FastAPI app — `db`, `schema`, `storage`, `auth`, `session`, `docs_repo`, `login`, `api`, `views`, `app`, and the `add_user` command |
 | `docs_hub_cli/` | client CLI — the `docs-hub-cli` wheel |
 | `public/` | SPA (`index.html`, `app.js`, `api.js`, `filter.js`, `format.js`, `styles.css`) served at `/` |
 | `store/` | HTML blobs on disk, one file per version (git-ignored runtime data) |
@@ -129,6 +129,35 @@ python3 -m venv .venv
 
 Tests build an isolated database from `backend/schema.sql` and a temp
 blob store — see `tests/conftest.py`. No live network is touched.
+
+## First installation
+
+The server needs Python 3.15 or newer and PostgreSQL. In a checkout, with a
+Postgres role that may create databases:
+
+```bash
+python3.15 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+createdb docs
+psql -d docs -f backend/schema.sql
+createdb authdb
+psql -d authdb -c "CREATE TABLE users (user_id bigint PRIMARY KEY, config jsonb NOT NULL DEFAULT '{}')"
+cp .env.example .env    # then fill it in, see below
+.venv/bin/python -m backend.add_user 1
+.venv/bin/uvicorn backend.app:app --host 127.0.0.1 --port 8084
+```
+
+In `.env` put a value of your own for `DOCS_HUB_SESSION_SECRET` and
+`DOCS_HUB_API_KEY`, and the directory for the documents in
+`DOCS_HUB_STORE_ROOT`; the example and the unit in `deploy/` name
+`/root/docs-hub`, so change that path in both. Without HTTPS set
+`DOCS_HUB_COOKIE_SECURE=0`. Then open `http://127.0.0.1:8084` and sign in
+with user ID 1 and the password you gave `add_user`. The pages carry the host
+name they are opened under.
+
+A `users` table that other services share can take the place of `authdb`:
+point `DOCS_HUB_DATABASE_URL_AUTH` at its database. `add_user` adds a user and
+never changes one that exists.
 
 ## Deployment
 

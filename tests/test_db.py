@@ -1,6 +1,24 @@
 import os
+import subprocess
+
 import psycopg
+import pytest
+from fastapi.testclient import TestClient
+
 from backend import db, docs_repo
+from backend.app import app
+
+
+def test_starting_on_an_empty_database_names_the_schema_file(monkeypatch):
+    subprocess.run(["createdb", "docs_empty"], check=True)
+    db.close_pools()
+    monkeypatch.setenv("DOCS_HUB_DATABASE_URL_DOCS", "postgresql:///docs_empty")
+    try:
+        with pytest.raises(RuntimeError, match=r"run backend/schema\.sql"), TestClient(app):
+            pass
+    finally:
+        db.close_pools()
+        subprocess.run(["dropdb", "docs_empty"], check=True)
 
 
 def test_load_dotenv_sets_missing_keys(tmp_path):

@@ -1,6 +1,7 @@
 """/login and /logout."""
 from __future__ import annotations
 
+import html
 import time
 from threading import Lock
 from typing import Annotated
@@ -65,7 +66,7 @@ _LOGIN_HTML = """<!DOCTYPE html>
 </style></head><body>
 <form method="post" action="/login">
  <input type="hidden" name="next" value="{next}">
- <h1>docs.nitjsefni.eu</h1>
+ <h1>{site}</h1>
  <label for="user_id">User ID</label>
  <input id="user_id" name="user_id" required inputmode="numeric" pattern="[0-9]+">
  <label for="password">Password</label>
@@ -80,17 +81,19 @@ _LOGIN_HTML = """<!DOCTYPE html>
 """
 
 
-def _login_page(err: str, next_: str, status_code: int = 200) -> HTMLResponse:
+def _login_page(request: Request, err: str, next_: str,
+                status_code: int = 200) -> HTMLResponse:
     # The {privacy} slot fills only when the operator configured the notice.
     return HTMLResponse(
-        _LOGIN_HTML.format(err=err, privacy=privacy.link("priv"),
-                           next=session.safe_next(next_)),
+        _LOGIN_HTML.format(site=html.escape(request.url.netloc), err=err,
+                           privacy=privacy.link("priv"), next=session.safe_next(next_)),
         status_code=status_code)
 
 
 @router.get("/login")
-def login_page(next_: Annotated[str, Query(alias="next")] = "") -> HTMLResponse:
-    return _login_page("", next_)
+def login_page(request: Request,
+               next_: Annotated[str, Query(alias="next")] = "") -> HTMLResponse:
+    return _login_page(request, "", next_)
 
 
 @router.post("/login")
@@ -99,14 +102,14 @@ async def login_post(request: Request, user_id: str = Form(""),
                      next_: Annotated[str, Form(alias="next")] = "") -> Response:
     ip = request.client.host if request.client else "unknown"
     if _rate_limited(ip):
-        return _login_page("Too many attempts.", next_, status_code=429)
+        return _login_page(request, "Too many attempts.", next_, status_code=429)
     try:
         uid = int(user_id.strip())
     except ValueError:
         uid = 0
     if uid <= 0 or not await run_db(_verify_credentials, uid, password):
         _record_failure(ip)
-        return _login_page("Invalid credentials.", next_, status_code=401)
+        return _login_page(request, "Invalid credentials.", next_, status_code=401)
     token = session.make_session_token(uid)
     resp = RedirectResponse(session.safe_next(next_), status_code=303)
     resp.set_cookie(

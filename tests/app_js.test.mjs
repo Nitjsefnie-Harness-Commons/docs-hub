@@ -75,7 +75,8 @@ test('filtering preserves the search caret and selection', async (t) => {
 for (const [name, hash] of [['the empty hash', ''], ['the hash', '#/']]) {
   test(`${name} ${JSON.stringify(hash)} renders the document index`, async (t) => {
     const { document } = await loadPage(t, hash);
-    assert.equal(document.title, 'docs.nitjsefni.eu');
+    assert.equal(document.title, 'docs-hub');
+    assert.equal(document.querySelector('.topbar .host').textContent, 'docs-hub');
     const link = document.querySelector('#app a.t[href="#/d/plans/q4"]');
     assert.ok(link, 'the index lists the stubbed document');
     assert.equal(link.textContent, 'Q4 plan');
