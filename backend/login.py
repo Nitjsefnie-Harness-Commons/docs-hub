@@ -51,7 +51,9 @@ _LOGIN_HTML = """<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in - docs</title>
 <style>
  body{{background:#0b0d10;color:#dde;font-family:sans-serif;display:flex;
-   align-items:center;justify-content:center;min-height:100vh;margin:0}}
+   align-items:center;justify-content:center;min-height:calc(100vh/var(--zoom,1));margin:0}}
+ @media (max-device-width:600px) and (min-width:900px){{html{{--zoom:2.4;zoom:var(--zoom)}}}}
+ @media (max-device-width:385px) and (min-width:900px){{html{{--zoom:2.7}}}}
  form{{background:#14181d;padding:24px 28px;border:1px solid #25303c;
    border-radius:8px;box-sizing:border-box;width:min(378px,100%)}}
  h1{{margin:0 0 16px;font-size:18px;color:#9bd}}

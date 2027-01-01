@@ -34,6 +34,9 @@
 /* ────────────────────────── base ────────────────────────── */
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
+/* "Desktop site" lays a phone's page out 980px wide; a vh inside the zoom needs dividing. */
+@media (max-device-width: 600px) and (min-width: 900px) { html { --zoom: 2.4; zoom: var(--zoom); } }
+@media (max-device-width: 385px) and (min-width: 900px) { html { --zoom: 2.7; } }
 body {
   background: var(--bg);
   color: var(--text);
@@ -53,7 +56,7 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 0; }
 
 /* ── App shell ── */
 .app {
-  min-height: 100vh;
+  min-height: calc(100vh / var(--zoom, 1));
   display: flex;
   flex-direction: column;
 }
@@ -428,7 +431,7 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 0; }
 .docview {
   display: flex;
   flex-direction: column;
-  min-height: calc(100vh - 53px); /* topbar */
+  min-height: calc(100vh / var(--zoom, 1) - 53px); /* topbar */
 }
 .docchrome {
   display: grid;
@@ -533,18 +536,15 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 0; }
 
 /* ── 404 ── */
 .notfound {
-  min-height: calc(100vh - 53px);
+  min-height: calc(100vh / var(--zoom, 1) - 53px);
   display: grid;
   place-items: center;
   padding: 40px 24px;
   text-align: center;
 }
 .notfound .code {
-  font-size: 88px;
-  font-weight: 700;
-  color: var(--accent);
-  letter-spacing: -0.04em;
-  line-height: 1;
+  font: 700 88px/1 var(--font);
+  color: var(--accent); letter-spacing: -0.04em;
 }
 .notfound .code .slash { color: var(--text-faint); margin: 0 6px; font-weight: 400; }
 .notfound h2 { margin: 18px 0 8px; font-size: 16px; font-weight: 600; }
@@ -606,5 +606,5 @@ hr { border: 0; border-top: 1px solid var(--border); margin: 0; }
   .docchrome { grid-template-columns: 1fr; padding: 10px 14px; }
   .docchrome .title { white-space: normal; overflow-wrap: anywhere; }
   .docchrome .actions { flex-wrap: wrap; }
-  .artifact-frame { min-height: 70vh; }
+  .artifact-frame { min-height: calc(70vh / var(--zoom, 1)); }
 }
