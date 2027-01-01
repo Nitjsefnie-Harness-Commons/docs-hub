@@ -11,13 +11,12 @@
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
-// ─────────────────────────── data layer ───────────────────────────
+// ── data layer ──
 
 let _docs = null;        // cached GET /api/list
 const _versions = new Map();  // slug → GET /api/versions/<slug>
-                              // a Map, not an object literal: the slug comes
-                              // from the URL hash, and `obj[slug] = …` with a
-                              // slug of `__proto__` writes the prototype.
+                              // a Map: the URL gives the slug, and `__proto__`
+                              // as an object's key writes the prototype.
 let _whoami = null;      // cached GET /api/whoami
 let _lastSig = null;     // signature of the currently-rendered screen (poll gate)
 let _renders = 0;        // renders begun: only the newest may draw
@@ -59,11 +58,11 @@ async function loadWhoami(force = false) {
   return _whoami;
 }
 
-// ─────────────────────────── utilities ───────────────────────────
+// ── utilities ──
 
 function uniq(arr) { return [...new Set(arr)]; }
 
-// ─────────────────────────── screens ───────────────────────────
+// ── screens ──
 
 function renderTopbar(opts = {}) {
   const crumbs = opts.crumbs || [];
@@ -444,11 +443,9 @@ function renderError(err) {
   `;
 }
 
-// ─────────────────────────── poll signatures ───────────────────────────
-// A cheap deterministic string of the SERVER-DRIVEN state each screen
-// depends on, so the poll loop re-renders only when that data changes.
-// Local-only state (the index filter/sort in FILTER) is intentionally NOT
-// included — the poll never changes it, so it must not trigger a re-render.
+// ── poll signatures ──
+// The server-driven state a screen shows: a poll redraws only when it changes.
+// The index filter and sort stay out, because no poll changes them.
 
 function sigIndex() {
   // '|' / '\n' are safe delimiters: slugs and ISO timestamps never contain them.
@@ -489,7 +486,7 @@ function currentSig(route) {
   return null;
 }
 
-// ─────────────────────────── router ───────────────────────────
+// ── router ──
 
 function parseRoute() {
   const h = location.hash.replace(/^#/, '') || '/';
@@ -554,10 +551,9 @@ async function render() {
   _lastSig = failed ? null : currentSig(route);   // null: the next good poll redraws
 }
 
-// ─────────────────────────── poll loop ───────────────────────────
-// One global, route-aware timer. Each tick force-refreshes the current
-// screen's data and re-renders only when its signature changed. Pauses
-// while the tab is hidden; fires once immediately when the tab is reshown.
+// ── poll loop ──
+// Each tick fetches the current screen's data again. It pauses while the tab is
+// hidden and fires at once when the tab is shown.
 
 const POLL_MS = 30_000;
 
@@ -591,8 +587,7 @@ async function pollTick() {
       maybeRerender();
     }
   } catch {
-    // Swallow — a failed tick is skipped, the next one recovers. Never tear
-    // the screen into the error view over a transient blip.
+    // A failed tick is skipped and the next one recovers: no error view for a blip.
   }
   refreshAges();
   showSignIn();
