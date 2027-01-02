@@ -150,13 +150,24 @@ def cmd_publish(args: argparse.Namespace) -> int:
     return 0
 
 
+def _http_error(status: int, what: str) -> int:
+    if status == 404:
+        print(f"ERROR: HTTP 404: {what} not found "
+              "(try 'docs-hub list' for available documents)", file=sys.stderr)
+    elif status in (401, 403):
+        print(f"ERROR: HTTP {status}: refused while fetching {what} "
+              "(check DOCS_HUB_API_KEY)", file=sys.stderr)
+    else:
+        print(f"ERROR: HTTP {status}", file=sys.stderr)
+    return 1
+
+
 def cmd_get(args: argparse.Namespace) -> int:
     slug = _quote(args.slug)
     path = f"/d/{slug}/v{args.version}" if args.version else f"/api/doc/{slug}"
     status, raw, content_type = _request("GET", path)
     if status != 200:
-        print(f"ERROR: HTTP {status}", file=sys.stderr)
-        return 1
+        return _http_error(status, f"document {args.slug}")
     # Stripping Markdown as HTML would eat every `<` construct in it.
     strip = args.text_only and not content_type.lower().startswith("text/markdown")
     out = raw
@@ -200,8 +211,7 @@ def cmd_list(args: argparse.Namespace) -> int:
     path = "/api/list" + ("?" + urllib.parse.urlencode(q) if q else "")
     status, raw, _ = _request("GET", path)
     if status != 200:
-        print(f"ERROR: HTTP {status}", file=sys.stderr)
-        return 1
+        return _http_error(status, "document list")
     try:
         docs = _response_rows(raw, "docs")
         lines: list[str] = []
@@ -226,8 +236,7 @@ def cmd_versions(args: argparse.Namespace) -> int:
     while True:
         status, raw, _ = _request("GET", f"/api/versions/{_quote(args.slug)}?limit=1000{before}")
         if status != 200:
-            print(f"ERROR: HTTP {status}", file=sys.stderr)
-            return 1
+            return _http_error(status, f"document {args.slug}")
         try:
             versions = _response_rows(raw, "versions")
             for v in versions:
@@ -251,8 +260,7 @@ def cmd_tags(args: argparse.Namespace) -> int:
     path = "/api/tags" + ("?" + query if query else "")
     status, raw, _ = _request("GET", path)
     if status != 200:
-        print(f"ERROR: HTTP {status}", file=sys.stderr)
-        return 1
+        return _http_error(status, "tag list")
     try:
         tags = _response_rows(raw, "tags")
         lines = [f"{t['count']:>5}  {t['tag']}" for t in tags]
