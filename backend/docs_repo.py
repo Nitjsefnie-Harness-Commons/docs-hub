@@ -62,6 +62,14 @@ def _cleanup_failed_version(slug: str, version: int, ext: str, cause: BaseExcept
                    str(e).replace("\r", "").replace("\n", ""))
 
 
+def _holds(path: str, html: bytes) -> bool:
+    # Reads the file, so a publish replaces a missing or damaged one.
+    try:
+        return storage.read_blob(path) == html
+    except (OSError, ValueError):
+        return False
+
+
 def publish(slug: str, title: str, tags: list[str] | None, project: str | None,
             posted_by: str, html: bytes,
             ttl_seconds: int | None = None, fmt: str = "html") -> dict:
@@ -95,8 +103,12 @@ def publish(slug: str, title: str, tags: list[str] | None, project: str | None,
                            blob_dir.replace("\r", "").replace("\n", ""),
                            str(e).replace("\r", "").replace("\n", ""))
                 raise
-        row = c.execute("SELECT id, latest_version, tags, project FROM docs WHERE slug=%s",
-                        (slug,)).fetchone()
+        row = c.execute(
+            "SELECT d.id, d.latest_version, d.tags, d.project, v.file_path, v.sha256 FROM docs d "
+            "LEFT JOIN doc_versions v ON v.doc_id=d.id AND v.version=d.latest_version "
+            "AND v.byte_size=%s AND v.format=%s WHERE d.slug=%s",
+            (len(html), fmt, slug)).fetchone()
+        path = digest = None
         if row is None:
             inserted = c.execute(
                 "INSERT INTO docs (slug, title, tags, project, latest_version) "
@@ -108,19 +120,20 @@ def publish(slug: str, title: str, tags: list[str] | None, project: str | None,
             doc_id = inserted[0]
             version = 1
         else:
-            doc_id, latest, old_tags, old_project = row
+            doc_id, latest, old_tags, old_project, path, digest = row
             version = latest + 1
             tags = old_tags if tags is None else tags
             project = old_project if project is None else project
         ext = "md" if fmt == "markdown" else "html"
         # The file leads the row; unlink before commit, whose failure may leave a durable row.
         try:
-            path, size, digest = storage.store_blob(slug, version, html, ext=ext)
+            if path is None or not _holds(path, html):
+                path, _, digest = storage.store_blob(slug, version, html, ext=ext)
             c.execute(
                 "INSERT INTO doc_versions "
                 "(doc_id, version, posted_by, file_path, byte_size, sha256, format) "
                 "VALUES (%s,%s,%s,%s,%s,%s,%s)",
-                (doc_id, version, posted_by, path, size, digest, fmt),
+                (doc_id, version, posted_by, path, len(html), digest, fmt),
             )
             updated = c.execute(
                 "UPDATE docs SET latest_version=%s, title=%s, tags=%s, project=%s, "
