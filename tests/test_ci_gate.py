@@ -13,7 +13,7 @@ _CALLEES = ("tests", "lint", "types", "eslint", "audit", "actionlint", "codeql",
 # base-freshness stays last: _LEGS[:-1] are the legs with no designed skip.
 _LEGS = (*_CALLEES, "report", "conflict-markers", "base-freshness")
 _SCHEDULED = {"codeql", "secrets"}
-# The size-ratchet and dependency-audit install blocks keep their own triggers.
+# The size-ratchet install block keeps its own triggers; audit, its own concurrency group.
 _STANDALONE = "size-baseline"
 _DROPPED_IN = (_STANDALONE, "audit")
 _SIZE_BASELINE_GROUP = (
@@ -56,6 +56,7 @@ def test_ci_gate_runs_on_every_pull_request_and_pushes_to_master() -> None:
     filters = {"paths", "paths-ignore", "branches", "branches-ignore", "tags", "tags-ignore"}
     assert triggers["push"] == {"branches": ["master"]}
     assert not filters.intersection(triggers["pull_request"] or {})
+    assert not {"push", "pull_request"}.intersection(_triggers(_workflow("audit.yml")))
     assert workflow["permissions"] == {"contents": "read"}
     assert workflow["concurrency"] == {
         "group": "ci-gate-${{ github.event_name == 'push' && github.sha || github.ref }}",
@@ -177,11 +178,8 @@ def _run_fold(tmp_path: Path, results: dict[str, str],
               event: str | None = "push") -> subprocess.CompletedProcess[str]:
     step = _fold_step()
     assert set(results) <= set(step["env"])
-    env = dict(results)
-    if event is None:
-        env.pop("DOCS_HUB_EVENT_NAME", None)
-    else:
-        env["DOCS_HUB_EVENT_NAME"] = event
+    env = {name: value for name, value in {**results, "DOCS_HUB_EVENT_NAME": event}.items()
+           if value is not None}
     return _run_script(tmp_path, step["run"], env)
 
 
