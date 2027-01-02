@@ -31,16 +31,16 @@ def test_publish_requires_key():
 def test_republish_and_version_history():
     c = _client()
     for version in (1, 2):
-        posted = _publish(c, "analyst/v", body=f"<h1>{version}</h1>".encode())
-        assert (posted.status_code, posted.json()["version"]) == (200, version)
+        assert _publish(c, "analyst/v", body=b"<h1>%d</h1>" % version).json()["version"] == version
     assert c.get("/d/analyst/v", headers=KEY).content == b"<h1>2</h1>"
     assert c.get("/api/doc/analyst/v", headers=KEY).content == b"<h1>2</h1>"
     assert c.get("/d/analyst/v/v1", headers=KEY).content == b"<h1>1</h1>"
     for query, numbers in (("", [2, 1]), ("?limit=1", [2]), ("?limit=1&before=2", [1])):
-        vs = c.get("/api/versions/analyst/v" + query, headers=KEY).json()
-        assert [v["version"] for v in vs["versions"]] == numbers
-    for query in ("limit=0", "limit=1001", "before=0", "before=2147483648"):
-        assert c.get("/api/versions/analyst/v?" + query, headers=KEY).status_code == 422
+        vs = c.get("/api/versions/analyst/v" + query, headers=KEY).json()["versions"]
+        assert [v["version"] for v in vs] == numbers
+    for query in ("limit=0", "limit=1001", "before=0", "before=2147483648", "before="):
+        r = c.get("/api/versions/analyst/v?" + query, headers=KEY)
+        assert (r.status_code, r.json()["detail"][0]["loc"][1]) == (422, query.partition("=")[0])
 
 
 def test_no_auth_redirects_to_login():
