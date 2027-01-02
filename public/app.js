@@ -148,7 +148,7 @@ function renderIndex() {
               <td class="agent">${esc(d.posted_by)}</td>
               <td class="upd">
                 <span class="rel">${age(d.updated_at)}</span>
-                <span class="abs">${absTime(d.updated_at)}</span>
+                <span class="abs">${absTime(d.updated_at)} UTC</span>
               </td>
               <td class="ver">
                 <a class="v" href="#/d/${esc(d.slug)}">v${d.latest_version}</a>
@@ -276,7 +276,7 @@ function renderDocViewer(slug, requestedVersion) {
             <span class="dot">·</span>
             <span>by <span class="agent">${esc(v.posted_by)}</span></span>
             <span class="dot">·</span>
-            <span>${age(v.created_at)} · ${absTime(v.created_at)}</span>
+            <span>${age(v.created_at)} · ${absTime(v.created_at)} UTC</span>
             <span class="dot">·</span>
             <span>${fmtBytes(v.byte_size)}</span>
             <span class="dot">·</span>
@@ -378,7 +378,7 @@ function renderVersions(slug) {
         </div>
         <div class="when">
           ${age(v.created_at)}
-          <span class="abs">${absTime(v.created_at)}</span>
+          <span class="abs">${absTime(v.created_at)} UTC</span>
         </div>
         <div class="size tnum">${fmtBytes(v.byte_size)}</div>
         <div class="sha tnum">${esc(v.sha256.slice(0, 8))}</div>

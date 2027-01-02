@@ -395,7 +395,7 @@ for (const open of ['#/d/plans/q4', '#/']) {
     location.hash = '#/d/plans/q4';
     await pause();
     assert.notEqual(document.getElementById('artifact'), frame);
-    assert.match(document.querySelector('.docchrome .meta').textContent, /sha bbbbbbbbbb/);
+    assert.match(document.querySelector('.docchrome .meta').textContent, /2026-10-03 12:00 UTC.*sha bbbbbbbbbb/s);
   });
 }
 

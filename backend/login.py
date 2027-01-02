@@ -60,7 +60,7 @@ _LOGIN_HTML = """<!DOCTYPE html>
  h1{{margin:0 0 16px;font-size:18px;color:#9bd}}
  label{{display:block;margin:10px 0 4px;font-size:12px;color:#8aa}}
  input{{width:100%;box-sizing:border-box;padding:8px 10px;font-size:16px;background:#0e1216;
-   color:#dde;border:1px solid #25303c;border-radius:4px}}
+   color:#dde;border:1px solid #62707f;border-radius:4px}}
  button{{margin-top:18px;width:100%;padding:10px;background:#1f6f9c;color:#fff;
    border:0;border-radius:4px;font-weight:600;cursor:pointer}}
  .err{{color:#e76;font-size:12px;min-height:16px;margin-top:8px}}
