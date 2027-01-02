@@ -147,8 +147,9 @@ and the attempt cap keeps a third attempt from being re-run; a re-run past
 GitHub's documented three-level `workflow_run` chain limit may not fire it
 at all. A listing or verdict it cannot get fails its own job red.
 
-`speed rebaseline` is not a gate either: a maintainer dispatches it from
-`master` with the number of a pull request that moves the speed image or
+`speed rebaseline` is not a gate either: `speed rebaseline start` (for a
+Dependabot pull request whose `ci gate` run failed on a moved toolchain) or a
+maintainer dispatches it from `master` with the number of a pull request that moves the speed image or
 lock, once that pull request's `ci gate` run has completed. It takes the
 `speed-measurement` artifact that run's `speed` leg uploaded (measured in
 the head's own image, whose install step derives its apt snapshot and

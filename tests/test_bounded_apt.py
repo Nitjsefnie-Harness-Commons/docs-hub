@@ -1,8 +1,8 @@
 """Tests for the bounded CI command runner."""
+# pylint: disable=protected-access  # test_speed_gate.py's loader
 from __future__ import annotations
 
 import ctypes
-import importlib.util
 import os
 import re
 import shlex
@@ -15,17 +15,13 @@ from types import ModuleType, SimpleNamespace
 
 import pytest
 
+import test_speed_gate as speed
+
 _SCRIPT = Path(__file__).resolve().parents[1] / "scripts/ci/bounded_apt.py"
 
 
 def _bounded() -> ModuleType:
-    assert _SCRIPT.is_file(), "The bounded runner needs bounded_apt.py"
-    spec = importlib.util.spec_from_file_location("bounded_apt", _SCRIPT)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+    return speed._load("bounded_apt", _SCRIPT)
 
 
 _LINE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z (.*\n?)")

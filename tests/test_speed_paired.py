@@ -154,7 +154,9 @@ def test_check_refuses_an_unreadable_base_file_on_a_mismatch(
     assert "absent.json" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("chain,answer", [(HEAD_CHAIN, "true"), (f.TOOLCHAIN, "false")])
+@pytest.mark.parametrize("chain,answer", [
+    (HEAD_CHAIN, "true"), (f.TOOLCHAIN, "false"),
+    ({**f.TOOLCHAIN, "lock_sha256": f.MEASURED_CHAIN["lock_sha256"]}, "true")])
 def test_mismatch_prints_whether_the_toolchain_left_the_budget(
         speed: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str],
         chain: dict, answer: str) -> None:

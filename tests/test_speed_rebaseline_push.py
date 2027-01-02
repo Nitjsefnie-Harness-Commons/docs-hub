@@ -101,41 +101,24 @@ def _artifact(tmp_path: Path, origin: Path, toolchain: dict[str, str] | None = N
 
 
 def _push(tmp_path: Path, sha: str, key: str = "test-key",
-          moved_to: str | None = None) -> subprocess.CompletedProcess[str]:
+          moved_to: str | None = None, author: str = _AUTHOR
+          ) -> subprocess.CompletedProcess[str]:
     # `moved_to` moves the branch on the remote just before the push, as a concurrent push would.
-    script, bin_dir, home, poison = (tmp_path / name for name in ("push.sh", "bin", "home",
-                                                                  "poison"))
+    script, env = tmp_path / "push.sh", rp._push_env(tmp_path)
     script.write_text(sr._step("push", sr._PUSH)["run"], encoding="utf-8", newline="\n")
-    for directory in (bin_dir, home, poison):
-        directory.mkdir()
-    sw._stub(bin_dir / "ssh-agent", tmp_path / "ssh.log",
-             "#!/usr/bin/env bash\nprintf 'SSH_AUTH_SOCK=%s; export SSH_AUTH_SOCK;\\n"
-             "SSH_AGENT_PID=%s; export SSH_AGENT_PID;\\n' \"$PWD/agent.sock\" \"$$\"\n")
-    sw._stub(bin_dir / "ssh-add", tmp_path / "ssh.log", "#!/usr/bin/env bash\nexit 0\n")
-    # A python3 started while the deploy key is still exported fails the step.
-    sw._stub(bin_dir / "python3", tmp_path / "ssh.log",
-             '#!/bin/sh\nif [ "${DOCS_HUB_MASTER_PUSH_DEPLOY_KEY+x}" ]; then exit 91; fi\n'
-             f'exec {shlex.quote(sys.executable)} "$@"\n')
     if moved_to:
         git, origin = shutil.which("git"), tmp_path / "origin/example/repository.git"
         assert git
-        sw._stub(bin_dir / "git", tmp_path / "ssh.log", '#!/bin/sh\ncase " $* " in *" push "*) '
+        sw._stub(tmp_path / "bin/git", tmp_path / "log", '#!/bin/sh\ncase " $* " in *" push "*) '
                  f'{shlex.quote(git)} --git-dir={shlex.quote(str(origin))} update-ref '
                  f'refs/heads/{_BRANCH} {moved_to} ;; esac\nexec {shlex.quote(git)} "$@"\n')
-    (poison / "json.py").write_text('raise RuntimeError("poisoned json")\n', encoding="utf-8")
-    (home / ".gitconfig").write_text(
-        f'[url "{tmp_path / "origin"}/"]\n\tinsteadOf = git@github.com:\n', encoding="utf-8")
-    env = {key: value for key, value in os.environ.items()
-           if not key.startswith(("GIT_", "DOCS_HUB_")) and key not in {"REPO", "XDG_CONFIG_HOME"}}
     return subprocess.run(
         sw._shell(sr._step("push", sr._PUSH), script), cwd=tmp_path, check=False,
         capture_output=True, text=True, timeout=120,
-        env={**env, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "HOME": str(home),
-             "RUNNER_TEMP": str(tmp_path), "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
-             "PYTHONPATH": str(poison), "DOCS_HUB_MASTER_PUSH_DEPLOY_KEY": key,
+        env={**env, "DOCS_HUB_MASTER_PUSH_DEPLOY_KEY": key,
              "DOCS_HUB_REPO": "example/repository", "DOCS_HUB_BRANCH": _BRANCH,
              "DOCS_HUB_SHA": sha, "DOCS_HUB_DEFAULT_BRANCH": "master",
-             "DOCS_HUB_AUTHOR": _AUTHOR, "DOCS_HUB_AUTHOR_ID": _AUTHOR_ID,
+             "DOCS_HUB_AUTHOR": author, "DOCS_HUB_AUTHOR_ID": _AUTHOR_ID,
              "DOCS_HUB_DATA": str(tmp_path / "data"), "DOCS_HUB_TRUSTED": str(rc._REPO)})
 
 
@@ -209,10 +192,12 @@ def test_a_default_branch_that_moved_elsewhere_still_lands_the_rebaseline(tmp_pa
     # Only the budget's blob decides: master's tip past the merge base is no refusal.
     origin, _, head = _seed(tmp_path, later_master={"README": "master moved\n"})
     _artifact(tmp_path, origin)
-    done = _push(tmp_path, head)
+    done = _push(tmp_path, head, author="dependabot[bot]")
     assert done.returncode == 0, done.stdout + done.stderr
     assert rp._git(origin, "rev-parse", f"{_BRANCH}^") == head
-    assert _message(origin) == _MESSAGE
+    # Dependabot may rebase over its own pull request's rebaseline, and over no other's.
+    assert _message(origin) == _MESSAGE.replace(_AUTHOR, "dependabot[bot]").replace(
+        "\n\nCo-", "\n\n[dependabot skip]\n\nCo-")
     assert rp._git(origin, "show", f"{_BRANCH}:{_BUDGET}") + "\n" == _budget(_BUMPED, _RAISED)
 
 

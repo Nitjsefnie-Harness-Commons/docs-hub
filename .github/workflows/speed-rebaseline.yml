@@ -245,6 +245,8 @@ jobs:
           GIT_INDEX_FILE="$work/index" git -C "$repo" read-tree "$head"
           GIT_INDEX_FILE="$work/index" git -C "$repo" update-index --cacheinfo "100644,$blob,$budget"
           tree="$(GIT_INDEX_FILE="$work/index" git -C "$repo" write-tree)"
+          # Lets Dependabot rebase over this commit when master's budget moves; the new head is rebaselined anew.
+          if [ "$DOCS_HUB_AUTHOR" = 'dependabot[bot]' ]; then declarations+=$'\n\n[dependabot skip]'; fi
           # pr-gate's commit-attribution check admits this bot commit on the author's pull request
           # through a last-paragraph Co-Authored-By naming them at their no-reply address.
           printf '%s\n\n%s\n\nCo-Authored-By: %s <%s+%s@users.noreply.github.com>\n' \

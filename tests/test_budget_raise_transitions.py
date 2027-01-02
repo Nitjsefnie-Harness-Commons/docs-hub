@@ -1,6 +1,5 @@
 """Real-history regressions for workload and toolchain composition."""
 # pylint: disable=protected-access  # Exercise the gate and shared git fixtures.
-import importlib.util
 from pathlib import Path
 import json
 import subprocess
@@ -9,6 +8,7 @@ import sys
 import pytest
 
 import test_budget_raise as fixtures
+import test_speed_gate as speed
 
 
 @pytest.mark.parametrize("event", ["pull_request", "push"])
@@ -50,10 +50,7 @@ def test_workload_steps_compose_by_their_own_purity(
 @pytest.mark.parametrize("values", [("ab", "cd"), ("ab", "cd", "ef")])
 def test_repeated_transitions_keep_only_distinct_states(
         tmp_path: Path, values: tuple[str, ...]) -> None:
-    spec = importlib.util.spec_from_file_location("budget_policy", fixtures._SCRIPT)
-    assert spec is not None and spec.loader is not None
-    policy = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(policy)
+    policy = speed._load("budget_policy", fixtures._SCRIPT)
     repo, base = fixtures._seeded(tmp_path)
     commits = []
     previous = fixtures.CHAIN_A

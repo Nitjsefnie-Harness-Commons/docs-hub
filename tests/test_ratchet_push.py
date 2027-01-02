@@ -188,13 +188,9 @@ def test_the_deploy_key_leaves_the_environment_before_fetched_code_runs() -> Non
 
 
 def test_the_speed_download_runs_only_for_the_speed_arm() -> None:
-    download = _step("Download the speed measurement artifact")
-    assert frozenset(_conjuncts(download["if"])) == frozenset(
-        {"steps.list.outputs.staged_speed == 'true'"})
     # The push step holds the deploy key: it runs for the speed arm alone.
-    push = _step("Push the tighten commit to master")
-    assert frozenset(_conjuncts(push["if"])) == frozenset(
-        {"steps.list.outputs.staged_speed == 'true'"})
+    for name in ("Download the speed measurement artifact", "Push the tighten commit to master"):
+        assert _conjuncts(_step(name)["if"]) == {"steps.list.outputs.staged_speed == 'true'"}
 
 
 _SPEED_BUDGET = {"schema_version": 1, "counter": "cachegrind-ir",
@@ -215,73 +211,56 @@ def _seed_remote(tmp_path: Path) -> tuple[Path, str]:
         shutil.copyfile(_REPO / rel, target)
     (seed / ".github").mkdir()
     (seed / ".github/speed-budget.json").write_text(json.dumps(_SPEED_BUDGET), encoding="utf-8")
-    identity = _GIT_IDENTITY
     for command in (["git", "init", "-q", str(seed)],
                     ["git", "-C", str(seed), "add", "."],
                     ["git", "-C", str(seed), "commit", "-m", "seed"],
                     ["git", "clone", "-q", "--bare", str(seed), str(origin)]):
-        subprocess.run(command, check=True, capture_output=True, env={**os.environ, **identity})
-    return origin, subprocess.run(
-        ["git", "-C", str(origin), "rev-parse", "refs/heads/master"],
-        check=True, capture_output=True, text=True).stdout.strip()
+        subprocess.run(command, check=True, capture_output=True, env=os.environ | _GIT_IDENTITY)
+    return origin, _git(origin, "rev-parse", "refs/heads/master")
 
 
 def _measurement(tmp_path: Path, base: str) -> None:
-    budget = _SPEED_BUDGET
-    counts = {name: value - 1_000_000 for name, value in budget["workloads"].items()}
-    data = {"schema_version": 1, "base_sha": base, "toolchain": budget["toolchain"],
+    counts = {name: value - 1_000_000 for name, value in _SPEED_BUDGET["workloads"].items()}
+    data = {"schema_version": 1, "base_sha": base, "toolchain": _SPEED_BUDGET["toolchain"],
             "counts": counts, "wall_seconds": {}}
     path = tmp_path / "speed-data" / "measurement.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data), encoding="utf-8")
 
 
+def _push_env(tmp_path: Path) -> dict[str, str]:
+    """A push step's environment: ssh stand-ins, a hostile json.py and GitHub's remote on disk."""
+    bin_dir, poison, home = (tmp_path / name for name in ("bin", "poison", "home"))
+    for directory in (bin_dir, poison, home):
+        directory.mkdir()
+    for name, body in {
+            "ssh-agent": "#!/usr/bin/env bash\nprintf 'SSH_AUTH_SOCK=%s; export SSH_AUTH_SOCK;\\n"
+                         "SSH_AGENT_PID=%s; export SSH_AGENT_PID;\\n' \"$PWD/agent.sock\" \"$$\"\n",
+            "ssh-add": "#!/usr/bin/env bash\nexit 0\n",
+            # A python3 started while the deploy key is still exported fails the step.
+            "python3": '#!/bin/sh\n[ -z "${DOCS_HUB_MASTER_PUSH_DEPLOY_KEY+x}" ] || exit 91\n'
+                       f'exec {shlex.quote(sys.executable)} "$@"\n'}.items():
+        (bin_dir / name).write_text(body, encoding="utf-8", newline="\n")
+        (bin_dir / name).chmod(0o755)
+    (poison / "json.py").write_text('raise RuntimeError("poisoned json")\n', encoding="utf-8")
+    (home / ".gitconfig").write_text(
+        f'[url "{tmp_path / "origin"}/"]\n\tinsteadOf = git@github.com:\n', encoding="utf-8")
+    inherited = {key: value for key, value in os.environ.items() if not key.startswith(
+        ("GIT_", "DOCS_HUB_")) and key not in {"REPO", "XDG_CONFIG_HOME"}}
+    return {**inherited, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "HOME": str(home),
+            "RUNNER_TEMP": str(tmp_path), "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+            "DOCS_HUB_MASTER_PUSH_DEPLOY_KEY": "test-key", "PYTHONPATH": str(poison)}
+
+
 def _run_push_step(tmp_path: Path, repo_env: dict[str, str] | None = None
                    ) -> subprocess.CompletedProcess[str]:
-    step = _step("Push the tighten commit to master")
-    if repo_env is None:
-        repo_env = {"DOCS_HUB_REPO": "example/repository"}
     script = tmp_path / "push-step.sh"
-    script.write_text(step["run"], encoding="utf-8", newline="\n")
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    agent = bin_dir / "ssh-agent"
-    agent.write_text(
-        "#!/usr/bin/env bash\n"
-        "printf 'SSH_AUTH_SOCK=%s; export SSH_AUTH_SOCK;"
-        "\\nSSH_AGENT_PID=%s; export SSH_AGENT_PID;\\n' \"$PWD/agent.sock\" \"$$\"\n",
-        encoding="utf-8", newline="\n")
-    agent.chmod(0o755)
-    adder = bin_dir / "ssh-add"
-    adder.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8", newline="\n")
-    adder.chmod(0o755)
-    python = bin_dir / "python3"
-    python.write_text('#!/bin/sh\n'
-                      'if [ "${DOCS_HUB_MASTER_PUSH_DEPLOY_KEY+x}" ]; then exit 91; fi\n'
-                      f'exec {shlex.quote(sys.executable)} "$@"\n',
-                      encoding="utf-8", newline="\n")
-    python.chmod(0o755)
-    poison = tmp_path / "poison"
-    poison.mkdir()
-    (poison / "json.py").write_text('raise RuntimeError("poisoned json")\n', encoding="utf-8")
-    home = tmp_path / "home"
-    home.mkdir()
-    (home / ".gitconfig").write_text(
-        f'[url "{tmp_path / "origin"}/"]\n\tinsteadOf = git@github.com:\n',
-        encoding="utf-8")
-    env = {key: value for key, value in os.environ.items()
-           if key not in {"DOCS_HUB_MASTER_PUSH_DEPLOY_KEY", "REPO", "DOCS_HUB_REPO", "GIT_DIR",
-                          "GIT_WORK_TREE", "GIT_INDEX_FILE", "XDG_CONFIG_HOME",
-                          "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"}}
+    script.write_text(_step("Push the tighten commit to master")["run"], encoding="utf-8",
+                      newline="\n")
     return subprocess.run(
-        [_bash(), "-e", str(script)], cwd=tmp_path, check=False,
-        capture_output=True, text=True, timeout=120,
-        env={**env, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-             "HOME": str(home), "RUNNER_TEMP": str(tmp_path),
-             **repo_env,
-             "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
-             "DOCS_HUB_MASTER_PUSH_DEPLOY_KEY": "test-key",
-             "PYTHONPATH": str(poison)})
+        [_bash(), "-e", str(script)], cwd=tmp_path, check=False, capture_output=True, text=True,
+        timeout=120, env={**_push_env(tmp_path), **(
+            {"DOCS_HUB_REPO": "example/repository"} if repo_env is None else repo_env)})
 
 
 def _git(origin: Path, *args: str) -> str:
@@ -298,9 +277,8 @@ def test_the_push_step_lands_its_commit(tmp_path: Path) -> None:
         "chore(ratchet): Tighten the speed budget", "seed"]
     assert _git(origin, "diff-tree", "--no-commit-id", "--name-only", "-r",
                 "refs/heads/master").splitlines() == [".github/speed-budget.json"]
-    assert _git(origin, "rev-parse", "refs/heads/master") == subprocess.run(
-        ["git", "-C", str(tmp_path / "raise-repo"), "rev-parse", "HEAD"],
-        check=True, capture_output=True, text=True).stdout.strip()
+    assert _git(origin, "rev-parse", "refs/heads/master") == _git(
+        tmp_path / "raise-repo", "rev-parse", "HEAD")
 
 
 def test_a_stale_measurement_drops_with_a_notice(tmp_path: Path) -> None:
