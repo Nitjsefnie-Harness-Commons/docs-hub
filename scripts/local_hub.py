@@ -1,4 +1,4 @@
-"""Run a throwaway hub: `python -m scripts.local_hub` prints its address and a user's password.
+"""Run a throwaway hub: `python -m scripts.local_hub` prints its address and how to sign in.
 
 It starts a PostgreSQL cluster of its own, publishes sample documents, and removes all of it when
 it ends (Ctrl-C).
@@ -24,6 +24,8 @@ from backend import auth, docs_repo
 from backend.app import app
 
 _REPO = Path(__file__).resolve().parent.parent
+# No secret: the hub listens on the loopback address and holds sample documents only.
+_SAMPLE_LOGIN = "local"
 _USERS = "CREATE TABLE users (user_id bigint PRIMARY KEY, config jsonb NOT NULL DEFAULT '{}')"
 
 
@@ -73,35 +75,33 @@ def _publish_samples() -> None:
 
 
 def _serve(where: Path, port: int) -> None:
-    cluster, store = where / "postgres", where / "store"
-    for directory in (cluster, store):
-        directory.mkdir()
+    store = where / "store"
+    store.mkdir()
     if os.geteuid() == 0:
-        where.chmod(0o711)
-        shutil.chown(cluster, "postgres")
+        shutil.chown(where, "postgres")
     pg_ctl = _binary("pg_ctl")
-    _postgres(cluster, _binary("initdb"), "-D", "data", "-U", "postgres", "-A", "trust",
+    _postgres(where, _binary("initdb"), "-D", "data", "-U", "postgres", "-A", "trust",
               "-E", "UTF8", "--locale=C", "--no-sync")
     try:
-        _postgres(cluster, pg_ctl, "-D", "data", "-l", "log", "-w",
-                  "-o", f"-k '{cluster}' -p 5432 -c listen_addresses= -c fsync=off", "start")
-        url = f"postgresql://postgres@/postgres?host={cluster}&port=5432"
-        password, key = secrets.token_urlsafe(9), secrets.token_urlsafe(9)
+        _postgres(where, pg_ctl, "-D", "data", "-l", "log", "-w",
+                  "-o", f"-k '{where}' -p 5432 -c listen_addresses= -c fsync=off", "start")
+        url = f"postgresql://postgres@/postgres?host={where}&port=5432"
         os.environ.update(
             DOCS_HUB_DATABASE_URL_DOCS=url, DOCS_HUB_DATABASE_URL_AUTH=url,
             DOCS_HUB_STORE_ROOT=str(store), DOCS_HUB_SESSION_SECRET=secrets.token_urlsafe(32),
-            DOCS_HUB_API_KEY=key, DOCS_HUB_COOKIE_SECURE="0")
+            DOCS_HUB_API_KEY=_SAMPLE_LOGIN, DOCS_HUB_COOKIE_SECURE="0")
         config: dict[str, str] = {}
-        auth.set_web_password(config, password)
+        auth.set_web_password(config, _SAMPLE_LOGIN)
         with psycopg.connect(url) as conn:
             conn.execute((_REPO / "backend" / "schema.sql").read_bytes())
             conn.execute(_USERS)
             conn.execute("INSERT INTO users VALUES (1, %s)", (Jsonb(config),))
         _publish_samples()
-        print(f"http://127.0.0.1:{port}  user ID 1, password {password}, API key {key}", flush=True)
+        print(f"http://127.0.0.1:{port}  user ID 1, password and API key {_SAMPLE_LOGIN}",
+              flush=True)
         uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
     finally:
-        _postgres(cluster, pg_ctl, "-D", "data", "-m", "immediate", "-w", "stop", check=False)
+        _postgres(where, pg_ctl, "-D", "data", "-m", "immediate", "-w", "stop", check=False)
 
 
 def main() -> None:
