@@ -82,12 +82,13 @@ async def publish(request: Request, file: UploadFile,
     })
 
 
-@router.get("/doc/{slug:path}")
-async def get_doc(slug: str) -> Response:
+@router.api_route("/doc/{slug:path}", methods=["GET", "HEAD"])
+async def get_doc(request: Request, slug: str) -> Response:
     doc = await run_db(docs_repo.get_latest, slug)
     if doc is None:
         return JSONResponse({"ok": False, "error": "not found"}, status_code=404)
-    await run_db(docs_repo.record_visit, slug, doc["doc_id"], doc["version"])
+    if request.method != "HEAD":
+        await run_db(docs_repo.record_visit, slug, doc["doc_id"], doc["version"])
     if doc["format"] == "markdown":
         # nosniff: a browser must never sniff agent-authored markdown into HTML.
         return Response(doc["html"], media_type="text/markdown; charset=utf-8",
@@ -110,7 +111,7 @@ async def set_doc_public(slug: str, body: dict = Body(...)) -> JSONResponse:
     return JSONResponse({"ok": True, "slug": slug, "public": public})
 
 
-@router.get("/list")
+@router.api_route("/list", methods=["GET", "HEAD"])
 async def api_list(request: Request, project: str = "", agent: str = "") -> Response:
     docs = await run_db(docs_repo.list_docs, project or None, agent or None)
     for d in docs:
@@ -122,7 +123,7 @@ async def api_list(request: Request, project: str = "", agent: str = "") -> Resp
     return _unless_current(request, {"ok": True, "docs": docs})
 
 
-@router.get("/versions/{slug:path}")
+@router.api_route("/versions/{slug:path}", methods=["GET", "HEAD"])
 async def api_versions(request: Request, slug: str) -> Response:
     vs = await run_db(docs_repo.list_versions, slug)
     if not vs:
@@ -175,7 +176,7 @@ async def delete(_request: Request,
     return JSONResponse({"ok": True, "preview": False, "deleted": deleted})
 
 
-@router.get("/whoami")
+@router.api_route("/whoami", methods=["GET", "HEAD"])
 async def whoami(request: Request) -> JSONResponse:
     """Identify the current principal for the SPA top bar."""
     return JSONResponse({
@@ -185,7 +186,7 @@ async def whoami(request: Request) -> JSONResponse:
     })
 
 
-@router.get("/tags")
+@router.api_route("/tags", methods=["GET", "HEAD"])
 async def api_tags(project: str = "") -> JSONResponse:
     """Distinct tags in use with their counts (most-used first), so agents
     can pick from established tags instead of inventing new ones."""

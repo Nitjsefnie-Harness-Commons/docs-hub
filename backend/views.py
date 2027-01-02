@@ -20,7 +20,7 @@ _PUBLIC_DIR = Path(__file__).resolve().parent.parent / "public"
 _FRAME_LINKS = b"\n<script>\n" + (_PUBLIC_DIR / "frame-links.js").read_bytes() + b"</script>\n"
 
 
-@router.get("/")
+@router.api_route("/", methods=["GET", "HEAD"])
 async def index() -> HTMLResponse:
     """The SPA shell, with each asset reference stamped with the file's
     mtime (`styles.css?v=<mtime>`) so a redeploy busts the CDN edge cache."""
@@ -32,9 +32,8 @@ async def index() -> HTMLResponse:
 
 
 def _serve(request: Request, slug: str, doc: dict) -> HTMLResponse:
-    # The CSP sandbox strips the trusted HTML's authority to act with the
-    # viewer's session while still allowing scripts.
-    headers = {"Content-Security-Policy": ARTIFACT_CSP}
+    # The sandbox allows scripts, but not with the viewer's session; no-store makes Back ask again.
+    headers = {"Content-Security-Policy": ARTIFACT_CSP, "Cache-Control": "no-store"}
     body = doc["html"]
     if doc["format"] == "markdown":
         body = render.render_markdown(body, doc["title"]).encode()
@@ -54,8 +53,7 @@ class _Int10Convertor(IntegerConvertor):
 register_url_convertor("int10", _Int10Convertor())
 
 
-@router.head("/d/{slug:path}/v{version:int10}")
-@router.get("/d/{slug:path}/v{version:int10}")
+@router.api_route("/d/{slug:path}/v{version:int10}", methods=["GET", "HEAD"])
 async def render_version(request: Request, slug: str, version: int) -> Response:
     doc = await run_db(docs_repo.get_version, slug, version)
     if doc is None:
@@ -63,8 +61,7 @@ async def render_version(request: Request, slug: str, version: int) -> Response:
     return await run_db(_serve, request, slug, doc)
 
 
-@router.head("/d/{slug:path}")
-@router.get("/d/{slug:path}")
+@router.api_route("/d/{slug:path}", methods=["GET", "HEAD"])
 async def render_latest(request: Request, slug: str) -> Response:
     doc = await run_db(docs_repo.get_latest, slug)
     if doc is None:

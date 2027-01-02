@@ -1,4 +1,5 @@
 """Where a sign-in leads, and what the session cookie may be used for."""
+import html
 import re
 
 import pytest
@@ -16,7 +17,7 @@ def _client(monkeypatch):
 
 
 def _next_field(page: str) -> str:
-    return re.findall(r'<input type="hidden" name="next" value="([^"]*)">', page)[0]
+    return html.unescape(re.findall(r'<input type="hidden" name="next" value="([^"]*)">', page)[0])
 
 
 @pytest.mark.parametrize("path", ["/d/plans/q4", "/d/plans/q4/v2"])
@@ -33,7 +34,9 @@ def test_sign_in_returns_to_the_document_that_asked_for_it(client, path):
 
 
 @pytest.mark.parametrize("asked, leads_to", [
-    ("/#/d/plans/q4/versions", "/#/d/plans/q4/versions"), ("", "/"), ("//evil.example/d/x", "/"),
+    ("/#/d/plans/q4/versions", "/#/d/plans/q4/versions"), ("", "/"),
+    ("/d/plans/q4#a&lt;%C3%A1", "/d/plans/q4#a&lt;%C3%A1"), ("/d/x#s\r\nX-Y: z", "/"), ("/#s", "/"),
+    ("//evil.example/d/x", "/"),
     ("https://evil.example/d/x", "/"), ("/\\evil.example", "/"), ("/d/x\r\nX-Y: z", "/"),
     ("/d/x\n", "/"), ('/d/"><script>', "/"), ("/logout", "/"),
 ])

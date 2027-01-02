@@ -53,7 +53,7 @@ def inject_link(body: bytes) -> bytes:
     return body[:at] + anchor + body[at:]
 
 
-@router.get("/privacy")
+@router.api_route("/privacy", methods=["GET", "HEAD"])
 async def privacy_page() -> Response:
     data = content()
     if data is None:
