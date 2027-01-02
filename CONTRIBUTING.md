@@ -60,8 +60,16 @@ python3 -m venv .venv
 .venv/bin/pytest -v
 ```
 
-To run the server, follow **First installation** in the README, with
-`DOCS_HUB_COOKIE_SECURE=0` for local non-HTTPS development.
+To look at a change in the browser, start a throwaway hub:
+
+```bash
+.venv/bin/python -m scripts.local_hub     # --port N, 8085 without it
+```
+
+It prints its address, a user with a password, and an API key. It runs a
+PostgreSQL cluster of its own, so the PostgreSQL server's programs must be
+installed, publishes sample documents in both formats, and removes its
+database and documents when you stop it with Ctrl-C. Linux and macOS only.
 
 ## Tests
 

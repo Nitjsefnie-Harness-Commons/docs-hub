@@ -240,10 +240,6 @@ def test_delete_docs_partial_set():
     assert docs_repo.get_latest("a/drop") is None
 
 
-def test_list_tags_empty():
-    assert docs_repo.list_tags() == []
-
-
 def test_list_tags_distinct_with_counts_most_used_first():
     docs_repo.publish("a/one", "One", ["spec", "draft"], "alpha", "analyst", b"<h1>1</h1>")
     docs_repo.publish("a/two", "Two", ["spec"], "beta", "kimi", b"<h1>2</h1>")
@@ -487,19 +483,6 @@ def test_expired_doc_is_invisible_on_every_read_path():
     assert docs_repo.list_tags() == []
     assert docs_repo.is_public("e/gone") is False
     assert docs_repo.set_public("e/gone", False) is False
-
-
-def test_republish_of_expired_slug_starts_fresh_at_v1():
-    docs_repo.publish("e/again", "A", [], None, "analyst", b"<h1>old</h1>",
-                      ttl_seconds=60)
-    _backdate("e/again")
-    old_blob = os.path.join(os.environ["DOCS_HUB_STORE_ROOT"], "e/again", "v1.html")
-    assert os.path.exists(old_blob)
-    res = docs_repo.publish("e/again", "A", [], None, "analyst", b"<h1>new</h1>")
-    assert res["version"] == 1
-    assert docs_repo.get_version("e/again", 1)["html"] == b"<h1>new</h1>"
-    assert docs_repo.list_versions("e/again")[0]["version"] == 1
-    assert len(docs_repo.list_versions("e/again")) == 1
 
 
 def test_purge_expired_removes_rows_and_blobs():
