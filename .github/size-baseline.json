@@ -6,7 +6,7 @@
   "baseline": {
     "public/app.js": 603,
     "public/styles.css": 605,
-    "tests/test_cli_unit.py": 673,
+    "tests/test_cli_unit.py": 655,
     "tests/test_docs_repo.py": 547
   }
 }
