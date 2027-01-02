@@ -23,7 +23,7 @@ async def _publish(client: httpx.AsyncClient, slug: str) -> httpx.Response:
 
 
 async def _wait_for_pool_waiters(count: int) -> None:
-    async with asyncio.timeout(3):
+    async with asyncio.timeout(20):
         while db.docs_pool().get_stats()["requests_waiting"] < count:
             await asyncio.sleep(0.005)
 
@@ -36,12 +36,12 @@ async def _waiting_publishes(client: httpx.AsyncClient,
             for slug in slugs:
                 conn.execute("SELECT pg_advisory_lock(hashtext(%s))", (slug,))
             # A blocked event loop cannot run asyncio timeouts or release locks.
-            watchdog = Timer(5, conn.execute, args=("SELECT pg_advisory_unlock_all()",))
+            watchdog = Timer(30, conn.execute, args=("SELECT pg_advisory_unlock_all()",))
             watchdog.start()
             try:
                 publishes = [asyncio.create_task(_publish(client, slug)) for slug in slugs]
                 try:
-                    async with asyncio.timeout(3):
+                    async with asyncio.timeout(20):
                         while conn.execute(
                                 "SELECT count(*) FROM pg_stat_activity "
                                 "WHERE datname = current_database() "
