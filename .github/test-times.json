@@ -65,6 +65,9 @@
       "tests/test_docs_repo.py": [
         0.0
       ],
+      "tests/test_local_hub.py": [
+        0.0
+      ],
       "tests/test_login_rate_limit.py": [
         0.0
       ],
@@ -137,6 +140,9 @@
         0.0
       ],
       "tests/test_speed_rebaseline_push.py": [
+        0.0
+      ],
+      "tests/test_speed_rebaseline_start.py": [
         0.0
       ],
       "tests/test_speed_tree.py": [
@@ -600,7 +606,6 @@
         4.36
       ],
       "tests/test_cli.py": [
-        5.28,
         3.23,
         5.16,
         6.96,
@@ -609,7 +614,8 @@
         9.24,
         7.54,
         8.15,
-        9.54
+        9.54,
+        10.15
       ],
       "tests/test_cli_delete.py": [
         0.07
@@ -851,7 +857,6 @@
         11.82
       ],
       "tests/test_budget_raise_push.py": [
-        11.45,
         13.36,
         11.4,
         7.03,
@@ -860,7 +865,8 @@
         7.46,
         7.97,
         7.72,
-        7.44
+        7.44,
+        6.99
       ],
       "tests/test_budget_raise_rebaseline.py": [
         18.59,
@@ -875,7 +881,8 @@
         7.93,
         13.09,
         8.06,
-        13.02
+        13.02,
+        7.92
       ],
       "tests/test_ci_gate.py": [
         1.52,
@@ -983,7 +990,8 @@
         5.87,
         3.48,
         3.43,
-        5.45
+        5.45,
+        3.28
       ],
       "tests/test_speed_gate.py": [
         0.69
@@ -1019,7 +1027,8 @@
         8.09,
         4.58,
         4.54,
-        7.2
+        7.2,
+        4.49
       ],
       "tests/test_speed_rebaseline_start.py": [
         0.26
