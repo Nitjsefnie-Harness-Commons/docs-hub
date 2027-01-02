@@ -25,6 +25,10 @@ def load_dotenv(path: str = ".env") -> None:
             os.environ.setdefault(k.strip(), v.strip())
 
 
+# Seconds of growing delays between attempts; after them the next request tries at once.
+_RECONNECT = 5
+
+
 # check_connection: after a Postgres restart idle pooled connections are dead
 # and would raise OperationalError instead of reconnecting.
 def docs_pool() -> ConnectionPool:
@@ -32,7 +36,7 @@ def docs_pool() -> ConnectionPool:
     if _DOCS is None:
         _DOCS = ConnectionPool(
             required("DATABASE_URL_DOCS"),
-            min_size=1, max_size=8, timeout=10, open=True,
+            min_size=1, max_size=8, timeout=10, reconnect_timeout=_RECONNECT, open=True,
             check=ConnectionPool.check_connection,
             kwargs={"autocommit": False},
         )
@@ -44,7 +48,7 @@ def auth_pool() -> ConnectionPool:
     if _AUTH is None:
         _AUTH = ConnectionPool(
             required("DATABASE_URL_AUTH"),
-            min_size=1, max_size=4, timeout=10, open=True,
+            min_size=1, max_size=4, timeout=10, reconnect_timeout=_RECONNECT, open=True,
             check=ConnectionPool.check_connection,
             kwargs={"autocommit": True},
         )
@@ -71,6 +75,12 @@ def docs_conn():
 def auth_conn():
     with auth_pool().connection() as conn:
         yield conn
+
+
+def ping() -> None:
+    for pool in (docs_pool(), auth_pool()):
+        with pool.connection(timeout=2):
+            pass
 
 
 def migrate() -> None:

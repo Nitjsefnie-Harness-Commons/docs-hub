@@ -8,7 +8,6 @@ from threading import Event, Thread, Timer
 import httpx
 import psycopg
 import pytest
-from psycopg_pool import PoolTimeout
 from psycopg.types.json import Jsonb
 
 from backend import auth, db, render, session
@@ -99,13 +98,13 @@ def test_db_waiters_leave_unrelated_worker_requests_responsive(path: str) -> Non
     asyncio.run(run())
 
 
-def test_forty_db_requests_reach_the_pool_timeout_without_worker_queueing() -> None:
+def test_forty_db_requests_without_a_connection_answer_503_at_the_pool_timeout() -> None:
     async def run() -> None:
         async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             pool = db.docs_pool()
-            assert pool.max_size == 8
-            assert pool.timeout == 10
+            assert (pool.max_size, pool.timeout) == (8, 10)
+            assert pool.reconnect_timeout == db.auth_pool().reconnect_timeout == 5
             with ExitStack() as held:
                 for _ in range(8):
                     held.enter_context(db.docs_conn())
@@ -114,9 +113,10 @@ def test_forty_db_requests_reach_the_pool_timeout_without_worker_queueing() -> N
                 started = time.monotonic()
                 try:
                     await _wait_for_pool_waiters(40)
-                    results = await asyncio.wait_for(
-                        asyncio.gather(*requests, return_exceptions=True), 15)
-                    assert all(isinstance(result, PoolTimeout) for result in results)
+                    await _assert_fast(client, "/health")
+                    assert (await client.get("/ready")).status_code == 503
+                    results = await asyncio.wait_for(asyncio.gather(*requests), 15)
+                    assert {(r.status_code, r.json()["ok"]) for r in results} == {(503, False)}
                     assert 9 <= time.monotonic() - started < 15
                 finally:
                     held.close()

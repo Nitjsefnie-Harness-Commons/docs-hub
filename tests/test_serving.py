@@ -40,9 +40,9 @@ def test_head_answers_like_get_and_is_no_visit():
 
 
 @pytest.mark.parametrize("path, status", [
-    ("/", 200), ("/login", 200), ("/logout", 303), ("/health", 200), ("/privacy", 200),
-    ("/api/list", 200), ("/api/versions/a/one", 200), ("/api/versions/a/none", 404),
-    ("/api/doc/a/one", 200), ("/api/whoami", 200), ("/api/tags", 200),
+    ("/", 200), ("/login", 200), ("/logout", 303), ("/health", 200), ("/ready", 200),
+    ("/privacy", 200), ("/api/list", 200), ("/api/versions/a/one", 200), ("/api/tags", 200),
+    ("/api/versions/a/none", 404), ("/api/doc/a/one", 200), ("/api/whoami", 200),
 ])
 def test_head_has_the_status_of_get(monkeypatch, tmp_path, path, status):
     (tmp_path / "privacy.md").write_text("# Notice", encoding="utf-8")
