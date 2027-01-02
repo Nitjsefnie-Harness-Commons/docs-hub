@@ -150,10 +150,10 @@ def cmd_publish(args: argparse.Namespace) -> int:
     return 0
 
 
-def _http_error(status: int, what: str) -> int:
+def _http_error(status: int, what: str,
+                hint: str = "'docs-hub list' for available documents") -> int:
     if status == 404:
-        print(f"ERROR: HTTP 404: {what} not found "
-              "(try 'docs-hub list' for available documents)", file=sys.stderr)
+        print(f"ERROR: HTTP 404: {what} not found (try {hint})", file=sys.stderr)
     elif status in (401, 403):
         print(f"ERROR: HTTP {status}: refused while fetching {what} "
               "(check DOCS_HUB_API_KEY)", file=sys.stderr)
@@ -166,6 +166,9 @@ def cmd_get(args: argparse.Namespace) -> int:
     slug = _quote(args.slug)
     path = f"/d/{slug}/v{args.version}" if args.version else f"/api/doc/{slug}"
     status, raw, content_type = _request("GET", path)
+    if status != 200 and args.version:
+        return _http_error(status, f"version {args.version} of document {args.slug}",
+                           f"'docs-hub versions {args.slug}' for its versions")
     if status != 200:
         return _http_error(status, f"document {args.slug}")
     # Stripping Markdown as HTML would eat every `<` construct in it.
