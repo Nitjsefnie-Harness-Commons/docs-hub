@@ -24,7 +24,7 @@ on:
   workflow_dispatch:
     inputs:
       sha:
-        description: 'Commit to tag (default: the branch tip)'
+        description: 'Commit to tag (default: the newest one a ci gate run tested; a commit of ratchet records alone has no run to wait for)'
         required: false
         type: string
 
@@ -55,16 +55,34 @@ jobs:
       skip: ${{ steps.version.outputs.skip }}
 
     steps:
+      - name: Choose the commit
+        id: commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DOCS_HUB_REPO: ${{ github.repository }}
+          DOCS_HUB_BRANCH: ${{ github.ref_name }}
+          DOCS_HUB_SHA: ${{ inputs.sha || github.event_name == 'push' && github.sha || '' }}
+        # The branch tip can be a commit of ratchet records, which has no gate run to wait for.
+        run: |
+          sha="${DOCS_HUB_SHA:-$(gh api -X GET -H 'Cache-Control: no-cache' \
+            "repos/$DOCS_HUB_REPO/actions/workflows/ci-gate.yml/runs" \
+            -f event=push -f branch="$DOCS_HUB_BRANCH" -F per_page=1 --jq '.workflow_runs[].head_sha')}"
+          if [ -z "$sha" ]; then
+            echo "no ci gate run tested a push to $DOCS_HUB_BRANCH" >&2
+            exit 1
+          fi
+          echo "sha=$sha" | tee -a "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.sha || github.sha }}
+          ref: ${{ steps.commit.outputs.sha }}
           # This job only reads the tree; the writer uses the API.
           persist-credentials: false
 
       - name: Read and validate the version
         id: version
         env:
-          DOCS_HUB_SHA: ${{ inputs.sha || github.sha }}
+          DOCS_HUB_SHA: ${{ steps.commit.outputs.sha }}
         # Read from the imported attribute, as pyproject.toml resolves the
         # wheel version from it, so tag and wheel agree. docs_hub_cli/__init__.py
         # imports nothing, so no dependency install is needed.

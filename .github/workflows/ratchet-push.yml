@@ -92,7 +92,10 @@ jobs:
           git -C "$RUNNER_TEMP/raise-repo" checkout -B push FETCH_HEAD
           fetched="$(git -C "$RUNNER_TEMP/raise-repo" rev-parse HEAD)"
           base="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["base_sha"] or "")' "$RUNNER_TEMP/speed-data/measurement.json")"
-          if [ "$fetched" != "$base" ]; then
+          # A commit of records alone starts no gate run, so no later run would tighten for this one.
+          if ! git -C "$RUNNER_TEMP/raise-repo" diff --quiet "$base" "$fetched" -- . \
+              ':!.github/ci-thresholds.json' ':!.github/comment-share.json' \
+              ':!.github/size-baseline.json' ':!.github/test-times.json'; then
             echo "::notice::Master moved while this run measured; the next push tightens instead"
             {
               echo "### Dropped: master moved while this run measured; the next push tightens instead"
@@ -112,7 +115,7 @@ jobs:
           git -C "$RUNNER_TEMP/raise-repo" commit -m 'chore(ratchet): Tighten the speed budget' -- .github/speed-budget.json
           if ! git -C "$RUNNER_TEMP/raise-repo" push origin HEAD:master; then
             git -C "$RUNNER_TEMP/raise-repo" fetch --quiet origin master
-            if [ "$(git -C "$RUNNER_TEMP/raise-repo" rev-parse FETCH_HEAD)" = "$base" ]; then
+            if [ "$(git -C "$RUNNER_TEMP/raise-repo" rev-parse FETCH_HEAD)" = "$fetched" ]; then
               echo "the tighten push was rejected while master stood still" >&2
               exit 1
             fi

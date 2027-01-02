@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 import yaml
+from test_ci_gate import _RECORDS
 
 _REPO = Path(__file__).resolve().parent.parent
 
@@ -177,16 +178,6 @@ def test_the_deploy_key_is_prefixed_and_falls_back_to_the_old_secret() -> None:
     assert "MASTER_PUSH_DEPLOY_KEY" not in env
 
 
-def test_the_deploy_key_leaves_the_environment_before_fetched_code_runs() -> None:
-    lines = [line.strip() for line in
-             _step("Push the tighten commit to master")["run"].splitlines()]
-    loaded = next(i for i, line in enumerate(lines) if line.startswith("ssh-add"))
-    unset = lines.index("unset DOCS_HUB_MASTER_PUSH_DEPLOY_KEY")
-    python = next(i for i, line in enumerate(lines) if "python3" in line)
-    assert loaded < unset < python
-    assert not any("MASTER_PUSH_DEPLOY_KEY" in line for line in lines[unset + 1:])
-
-
 def test_the_speed_download_runs_only_for_the_speed_arm() -> None:
     # The push step holds the deploy key: it runs for the speed arm alone.
     for name in ("Download the speed measurement artifact", "Push the tighten commit to master"):
@@ -236,7 +227,7 @@ def _push_env(tmp_path: Path) -> dict[str, str]:
     for name, body in {
             "ssh-agent": "#!/usr/bin/env bash\nprintf 'SSH_AUTH_SOCK=%s; export SSH_AUTH_SOCK;\\n"
                          "SSH_AGENT_PID=%s; export SSH_AGENT_PID;\\n' \"$PWD/agent.sock\" \"$$\"\n",
-            "ssh-add": "#!/usr/bin/env bash\nexit 0\n",
+            "ssh-add": "#!/usr/bin/env bash\ngrep -q test-key \"$1\"\n",
             # A python3 started while the deploy key is still exported fails the step.
             "python3": '#!/bin/sh\n[ -z "${DOCS_HUB_MASTER_PUSH_DEPLOY_KEY+x}" ] || exit 91\n'
                        f'exec {shlex.quote(sys.executable)} "$@"\n'}.items():
@@ -268,56 +259,48 @@ def _git(origin: Path, *args: str) -> str:
                           capture_output=True, text=True).stdout.strip()
 
 
-def test_the_push_step_lands_its_commit(tmp_path: Path) -> None:
+@pytest.mark.parametrize("base, moved, landed", [
+    ("", [], True), ("b" * 40, [], False), ("", ["scripts/ci/speed.py"], False),
+    ("", [".github/size-baseline.json", "README.md"], False),
+    ("", [f".github/{name}.json" for name in _RECORDS], True),
+])
+def test_only_record_commits_may_follow_the_measured_commit(
+        tmp_path: Path, base: str, moved: list[str], landed: bool) -> None:
     origin, seed = _seed_remote(tmp_path)
-    _measurement(tmp_path, seed)
+    _measurement(tmp_path, base or seed)
+    for name in moved:
+        (tmp_path / "seed" / name).write_text("{}", encoding="utf-8")
+        for command in (["add", name], ["commit", "-qm", name],
+                        ["push", "-q", str(origin), "HEAD:master"]):
+            subprocess.run(["git", "-C", str(tmp_path / "seed"), *command], check=True,
+                           env=os.environ | _GIT_IDENTITY)
     result = _run_push_step(tmp_path)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert _git(origin, "log", "--format=%s", "refs/heads/master").splitlines() == [
-        "chore(ratchet): Tighten the speed budget", "seed"]
-    assert _git(origin, "diff-tree", "--no-commit-id", "--name-only", "-r",
-                "refs/heads/master").splitlines() == [".github/speed-budget.json"]
-    assert _git(origin, "rev-parse", "refs/heads/master") == _git(
-        tmp_path / "raise-repo", "rev-parse", "HEAD")
+    subjects = _git(origin, "log", "--format=%s", "refs/heads/master").splitlines()
+    tighten = ["chore(ratchet): Tighten the speed budget"] * landed
+    assert subjects == [*tighten, *moved[::-1], "seed"]
+    if landed:
+        assert _git(origin, "diff-tree", "--no-commit-id", "--name-only", "-r",
+                    "refs/heads/master") == ".github/speed-budget.json"
+    else:
+        assert "master moved while this run measured" in (
+            tmp_path / "summary").read_text(encoding="utf-8")
 
 
-def test_a_stale_measurement_drops_with_a_notice(tmp_path: Path) -> None:
-    origin, _seed = _seed_remote(tmp_path)
-    _measurement(tmp_path, "b" * 40)
-    result = _run_push_step(tmp_path)
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert _git(origin, "log", "--format=%s", "refs/heads/master") == "seed"
-    assert "master moved while this run measured" in (
-        tmp_path / "summary").read_text(encoding="utf-8")
-
-
-def test_a_rejected_push_while_master_stood_still_fails_the_step(tmp_path: Path) -> None:
+@pytest.mark.parametrize("moves", [False, True])
+def test_a_rejected_push_fails_the_step_unless_master_moved(tmp_path: Path, moves: bool) -> None:
     origin, seed = _seed_remote(tmp_path)
     _measurement(tmp_path, seed)
-    (origin / "hooks" / "pre-receive").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
-    (origin / "hooks" / "pre-receive").chmod(0o755)
+    tip = _git(origin, "-c", "user.name=seed", "-c", "user.email=seed@example.com", "commit-tree",
+               "refs/heads/master^{tree}", "-m", "moved") if moves else seed
+    hook = origin / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\nenv -u GIT_QUARANTINE_PATH -u GIT_OBJECT_DIRECTORY"
+                    " -u GIT_ALTERNATE_OBJECT_DIRECTORIES"
+                    f" git update-ref refs/heads/master {tip}\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
     result = _run_push_step(tmp_path)
-    assert result.returncode == 1
-    assert "rejected while master stood still" in result.stderr
-    assert _git(origin, "log", "--format=%s", "refs/heads/master") == "seed"
-
-
-def test_a_rejected_push_while_master_moved_drops_with_a_notice(tmp_path: Path) -> None:
-    origin, seed = _seed_remote(tmp_path)
-    _measurement(tmp_path, seed)
-    moved = subprocess.run(
-        ["git", "-C", str(origin), "commit-tree", "refs/heads/master^{tree}",
-         "-m", "moved"], check=True, capture_output=True, text=True,
-        env={**os.environ, **_GIT_IDENTITY}).stdout.strip()
-    (origin / "hooks" / "pre-receive").write_text(
-        f"#!/bin/sh\n"
-        f"env -u GIT_QUARANTINE_PATH -u GIT_OBJECT_DIRECTORY"
-        f" -u GIT_ALTERNATE_OBJECT_DIRECTORIES"
-        f" git update-ref refs/heads/master {moved}\nexit 1\n",
-        encoding="utf-8")
-    (origin / "hooks" / "pre-receive").chmod(0o755)
-    result = _run_push_step(tmp_path)
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "master moved before the tighten landed" in (
-        tmp_path / "summary").read_text(encoding="utf-8")
-    assert _git(origin, "rev-parse", "refs/heads/master") == moved
+    assert result.returncode == (0 if moves else 1), result.stdout + result.stderr
+    said = (tmp_path / "summary").read_text(encoding="utf-8") if moves else result.stderr
+    assert ("master moved before the tighten landed" if moves
+            else "rejected while master stood still") in said
+    assert _git(origin, "rev-parse", "refs/heads/master") == tip
