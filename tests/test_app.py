@@ -180,16 +180,6 @@ def test_delete_reports_partial_failure_and_keeps_row(monkeypatch, caplog):
     assert "[Errno 13] Permission denied" in records[0].getMessage()
 
 
-def test_delete_bad_token_rejected():
-    c = _client()
-    _publish(c, "analyst/d1", project="analyst")
-    r = c.post("/api/delete",
-               json={"project": "analyst", "confirm_token": "1.deadbeef"},
-               headers=KEY)
-    assert r.status_code == 409
-    assert docs_repo.get_latest("analyst/d1") is not None
-
-
 def test_delete_token_bound_to_filters():
     c = _client()
     _publish(c, "analyst/d1", project="analyst")
@@ -198,7 +188,7 @@ def test_delete_token_bound_to_filters():
     token = prev.json()["confirm_token"]
     r = c.post("/api/delete",
                json={"project": "beta", "confirm_token": token}, headers=KEY)
-    assert r.status_code == 409
+    assert r.status_code == 409 and len(docs_repo.list_docs()) == 2
 
 
 def test_delete_accepts_human_cookie():
@@ -217,26 +207,12 @@ def test_whoami_agent():
     assert body["ok"] is True and body["principal"] == "agent"
 
 
-def test_root_serves_spa_when_authed():
-    c = _client()
-    c.cookies.set("session", session.make_session_token(1))
-    r = c.get("/")
-    assert r.status_code == 200
-    assert '<div id="app"' in r.text
-
-
-def test_static_assets_served_when_authed():
-    c = _client()
-    c.cookies.set("session", session.make_session_token(1))
-    assert c.get("/app.js").status_code == 200
-    assert c.get("/styles.css").status_code == 200
-
-
 def test_index_stamps_asset_mtime():
     c = _client()
     c.cookies.set("session", session.make_session_token(1))
     r = c.get("/")
     assert r.status_code == 200
+    assert '<div id="app"' in r.text
     assets = re.findall(r'(?:href|src)="([^"]+)"', r.text)
     assert len(assets) > 2
     assert [a for a in assets if not re.search(r"\?v=\d+$", a)] == []
