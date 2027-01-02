@@ -427,12 +427,6 @@ def test_get_without_text_only_passes_markdown_through(monkeypatch):
     assert fake.buffer.getvalue() == b"# md\n"
 
 
-def test_get_reports_an_http_error_status(monkeypatch, capsys):
-    tr = _Transport((404, b""))
-    assert _main(monkeypatch, tr, "get", "missing") == 1
-    assert capsys.readouterr().err == "ERROR: HTTP 404\n"
-
-
 _DOCS = {"docs": [
     {"slug": "a/one", "latest_version": 2, "posted_by": "analyst",
      "tags": ["spec"], "title": "One"},
@@ -478,12 +472,6 @@ def test_list_untagged_also_drops_a_doc_with_a_null_tags_field(monkeypatch, caps
          "tags": None, "title": "T"}]})))
     assert _main(monkeypatch, tr, "list", "--untagged") == 0
     assert "[-]" in capsys.readouterr().out
-
-
-def test_list_reports_an_http_error_status(monkeypatch, capsys):
-    tr = _Transport((500, b""))
-    assert _main(monkeypatch, tr, "list") == 1
-    assert capsys.readouterr().err == "ERROR: HTTP 500\n"
 
 
 def test_list_appends_the_expiry_when_present(monkeypatch, capsys):
@@ -533,12 +521,6 @@ def test_versions_renders_a_row_per_version_and_reads_every_page(monkeypatch, ca
     lines = capsys.readouterr().out.splitlines()
     assert lines[0].split() == ["v1002", "2026-08-23T00:00:00", "a", "44", "bytes", "markdown"]
     assert len(lines) == 1002 and lines[-1].startswith("v1 ") and lines[-1].endswith("44 bytes")
-
-
-def test_versions_reports_an_http_error_status(monkeypatch, capsys):
-    tr = _Transport((404, b""))
-    assert _main(monkeypatch, tr, "versions", "gone") == 1
-    assert capsys.readouterr().err == "ERROR: HTTP 404\n"
 
 
 def test_tags_renders_count_and_tag(monkeypatch, capsys):

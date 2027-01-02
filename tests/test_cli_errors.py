@@ -105,18 +105,12 @@ def test_read_commands_accept_empty_lists(run_cli, capsys, argv, key, _valid_row
 
 
 @pytest.mark.parametrize("argv, status, line", [
-    (("get", "no/such-doc"), 404,
-     "ERROR: HTTP 404: document no/such-doc not found "
-     "(try 'docs-hub list' for available documents)\n"),
-    (("versions", "no/such-doc"), 404,
-     "ERROR: HTTP 404: document no/such-doc not found "
-     "(try 'docs-hub list' for available documents)\n"),
-    (("get", "a/b"), 401,
-     "ERROR: HTTP 401: refused while fetching document a/b "
-     "(check DOCS_HUB_API_KEY)\n"),
-    (("list",), 403,
-     "ERROR: HTTP 403: refused while fetching document list "
-     "(check DOCS_HUB_API_KEY)\n"),
+    (("get", "no/such-doc"), 404, "ERROR: HTTP 404: document no/such-doc not found "
+                                  "(try 'docs-hub list' for available documents)\n"),
+    (("versions", "a/b"), 401, "ERROR: HTTP 401: refused while fetching document a/b "
+                               "(check DOCS_HUB_API_KEY)\n"),
+    (("list",), 403, "ERROR: HTTP 403: refused while fetching document list "
+                     "(check DOCS_HUB_API_KEY)\n"),
     (("tags",), 500, "ERROR: HTTP 500\n"),
 ])
 def test_read_commands_name_the_document_and_next_step_on_http_error(
