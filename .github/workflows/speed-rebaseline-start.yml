@@ -1,0 +1,61 @@
+name: speed rebaseline start
+
+# Dispatches speed-rebaseline.yml for a Dependabot pull request whose ci gate
+# run measured another toolchain than its budget's. Reads names only: nothing
+# of the pull request or its artifact is run.
+
+on:
+  workflow_run:  # zizmor: ignore[dangerous-triggers]
+    workflows: [ci gate]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: speed-rebaseline-start-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  start:
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      startsWith(github.event.workflow_run.head_branch, 'dependabot/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      pull-requests: read
+    steps:
+      - name: Dispatch the rebaseline a moved toolchain needs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DOCS_HUB_REPO: ${{ github.repository }}
+          DOCS_HUB_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          DOCS_HUB_RUN_ID: ${{ github.event.workflow_run.id }}
+          DOCS_HUB_SHA: ${{ github.event.workflow_run.head_sha }}
+          DOCS_HUB_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          pr="$(gh api -X GET -H 'Cache-Control: no-cache' "repos/$DOCS_HUB_REPO/pulls" \
+            -f state=open -f head="${DOCS_HUB_REPO%%/*}:$DOCS_HUB_BRANCH" \
+            --jq '.[] | select(.user.login == "dependabot[bot]" and .head.sha == env.DOCS_HUB_SHA) | .number')"
+          if [ -z "$pr" ]; then
+            echo "no open Dependabot pull request has the head $DOCS_HUB_SHA"
+            exit 0
+          fi
+          names="$(gh api -H 'Cache-Control: no-cache' --paginate \
+            "repos/$DOCS_HUB_REPO/actions/runs/$DOCS_HUB_RUN_ID/artifacts" --jq '.artifacts[].name')"
+          if ! grep -qx 'speed-measurement' <<< "$names"; then
+            echo "run $DOCS_HUB_RUN_ID took no speed measurement"
+            exit 0
+          fi
+          data="$RUNNER_TEMP/speed-measurement"
+          gh run download "$DOCS_HUB_RUN_ID" --repo "$DOCS_HUB_REPO" -n speed-measurement -D "$data"
+          # speed.yml measures the base only when the toolchain is not the budget's.
+          if [ ! -e "$data/base-measurement.json" ]; then
+            echo "pull request #$pr was measured with its budget's toolchain"
+            exit 0
+          fi
+          gh workflow run speed-rebaseline.yml --repo "$DOCS_HUB_REPO" \
+            --ref "$DOCS_HUB_DEFAULT_BRANCH" -f pr="$pr"

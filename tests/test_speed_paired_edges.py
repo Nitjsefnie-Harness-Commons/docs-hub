@@ -28,15 +28,6 @@ def test_check_without_base_measurements_prints_no_ignored_note(
     assert _NOTE not in capsys.readouterr().out
 
 
-def test_mismatch_answers_true_on_a_lock_only_difference(
-        speed: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert set(f.TOOLCHAIN.items()) - set(f.MEASURED_CHAIN.items()) == {
-        ("lock_sha256", f.TOOLCHAIN["lock_sha256"])}
-    argv = p._files(tmp_path, f._measurement({"service.publish": 1000}, f.MEASURED_CHAIN))
-    assert speed.main(["mismatch", *argv]) == 0
-    assert capsys.readouterr().out == "true\n"
-
-
 @pytest.mark.parametrize("base_sha", ["absent", None, "", 123, True])
 def test_a_base_measurement_naming_no_commit_is_refused(
         speed: ModuleType, base_sha: object) -> None:

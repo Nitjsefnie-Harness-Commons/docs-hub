@@ -56,7 +56,8 @@ def _calls(log: Path) -> list[list[str]]:
 
 
 def _container(step: dict[str, Any]) -> bool:
-    jobs = [job for name in ("speed.yml", "speed-rebaseline.yml") for job in yaml.safe_load(
+    names = ("speed.yml", "speed-rebaseline.yml", "speed-rebaseline-start.yml")
+    jobs = [job for name in names for job in yaml.safe_load(
         (f._REPO / ".github/workflows" / name).read_text(encoding="utf-8"))["jobs"].values()
         if step in job["steps"]]
     assert jobs, "the step is in no job of the speed workflows"

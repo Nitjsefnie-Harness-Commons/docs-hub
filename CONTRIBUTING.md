@@ -238,7 +238,7 @@ fields staying in the report: it must carry its declared rebaseline
 commit, taken from its own CI run's measurement. A pull request that
 moves a toolchain field (the `requirements-speed.txt` lock, the image,
 Python or valgrind) therefore stays red until that commit lands, and on a
-Dependabot pull request a maintainer has it added (below). Likewise, if `master`'s
+Dependabot pull request it is added automatically (below). Likewise, if `master`'s
 toolchain moved without a rebaseline, pull requests whose measured
 toolchain still differs from their own budget fail. Once the toolchains
 match, the ordinary budget check applies. Until then every run whose
@@ -246,8 +246,15 @@ toolchain differs from the budget's takes the paired path, refusals
 included: its counts are compared only with its own base commit's, the
 budget's counts are not consulted, and `tighten` lowers nothing.
 
-To rebaseline a pull request that moves the speed image or the speed lock
-(a Dependabot one included), wait for its `ci gate` run to complete (its
+On a Dependabot pull request the `speed rebaseline start` workflow
+dispatches the rebaseline below by itself when a `ci gate` run fails whose
+`speed-measurement` artifact holds `base-measurement.json`, which `speed`
+writes only for a moved toolchain. The commit then carries
+`[dependabot skip]`: when `master`'s budget moves and the pull request
+conflicts, Dependabot rebases over it, and the new head gets its own.
+
+To rebaseline any other pull request that moves the speed image or the
+speed lock, or that one by hand, wait for its `ci gate` run to complete (its
 `speed` leg fails on the new toolchain but still uploads its
 `speed-measurement` artifact), then dispatch the `speed rebaseline` workflow
 from `master` with its number: `gh workflow run speed-rebaseline.yml -f pr=<number>`.
@@ -326,8 +333,8 @@ By hand, the fallback, work from a checkout of that pull request's branch:
 
 This costs one such commit per pull request that moves the speed lock or
 image. Dependabot stops rebasing a branch once another author has pushed
-to it, unless a commit message carries `[dependabot skip]`, which lets it
-force-push over that commit. Once Dependabot stops rebasing, the
+to it, unless a commit message carries `[dependabot skip]`, as the
+workflow's does, which lets it force-push over that commit. Once Dependabot stops rebasing, the
 maintainer must keep the branch current with `master` for the
 `base-freshness` leg. A later branch update that moves the lock or image
 again needs a fresh rebaseline. Keep exactly one rebaseline commit in

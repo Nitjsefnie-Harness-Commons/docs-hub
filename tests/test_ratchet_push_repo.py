@@ -6,17 +6,8 @@ import pytest
 
 import test_ratchet_push as f
 
-_REPO_CASES = [
-    pytest.param({"DOCS_HUB_REPO": "example/repository"}, id="prefixed-only"),
-    pytest.param({"REPO": "example/repository"}, id="old-only"),
-    pytest.param({"DOCS_HUB_REPO": "example/repository", "REPO": "example/legacy"},
-                 id="prefixed-wins"),
-    pytest.param({"DOCS_HUB_REPO": "", "REPO": "example/repository"},
-                 id="empty-prefixed-falls-back"),
-]
-
 # Distinct per case, so a hardcoded repository fails.
-_LIST_CASES = [
+_CASES = [
     pytest.param({"DOCS_HUB_REPO": "example/prefixed"}, "example/prefixed",
                  id="prefixed-only"),
     pytest.param({"REPO": "example/old"}, "example/old", id="old-only"),
@@ -35,7 +26,7 @@ def test_each_step_sets_only_the_prefixed_repository_variable(name: str) -> None
     assert "REPO" not in env
 
 
-@pytest.mark.parametrize("repo_env, expected", _LIST_CASES)
+@pytest.mark.parametrize("repo_env, expected", _CASES)
 def test_the_repository_reaches_the_artifacts_url(
         tmp_path: Path, repo_env: dict[str, str], expected: str) -> None:
     result = f._run_list_step(tmp_path, {"DOCS_HUB_RUN_ID": "1" * 10, **repo_env})
@@ -44,10 +35,11 @@ def test_the_repository_reaches_the_artifacts_url(
     assert log == [f"repos/{expected}/actions/runs/" + "1" * 10 + "/artifacts"]
 
 
-@pytest.mark.parametrize("repo_env", _REPO_CASES)
+@pytest.mark.parametrize("repo_env, expected", _CASES)
 def test_the_repository_reaches_the_push_remote(
-        tmp_path: Path, repo_env: dict[str, str]) -> None:
+        tmp_path: Path, repo_env: dict[str, str], expected: str) -> None:
     origin, seed = f._seed_remote(tmp_path)
+    origin = origin.rename(tmp_path / "origin" / f"{expected}.git")
     f._measurement(tmp_path, seed)
     result = f._run_push_step(tmp_path, repo_env)
     assert result.returncode == 0, result.stdout + result.stderr
