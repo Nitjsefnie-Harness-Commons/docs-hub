@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import hashlib
 
-from fastapi import APIRouter, Body, Form, Request, UploadFile
+from fastapi import APIRouter, Body, Form, Query, Request, UploadFile
 from starlette.responses import HTMLResponse, JSONResponse, Response
 
 from backend import docs_repo, session
@@ -124,8 +124,10 @@ async def api_list(request: Request, project: str = "", agent: str = "") -> Resp
 
 
 @router.api_route("/versions/{slug:path}", methods=["GET", "HEAD"])
-async def api_versions(request: Request, slug: str) -> Response:
-    vs = await run_db(docs_repo.list_versions, slug)
+async def api_versions(request: Request, slug: str,
+                       before: int | None = Query(None, ge=1, le=2147483647),
+                       limit: int | None = Query(None, ge=1, le=1000)) -> Response:
+    vs = await run_db(docs_repo.list_versions, slug, before, limit)
     if not vs:
         return JSONResponse({"ok": False, "error": "not found"}, status_code=404)
     for v in vs:

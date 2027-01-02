@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>docs-hub</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -20,7 +21,7 @@
         if (!app) return;
         if (r === '/' || r === '') app.setAttribute('data-screen-label', '01 Index');
         else if (r === '/login') app.setAttribute('data-screen-label', '02 Login');
-        else if (r.match(/\/versions$/)) app.setAttribute('data-screen-label', '03 Version history');
+        else if (r.match(/\/versions(\?|$)/)) app.setAttribute('data-screen-label', '03 Version history');
         else if (r.match(/^\/d\//)) app.setAttribute('data-screen-label', '04 Doc viewer');
         else app.setAttribute('data-screen-label', '05 Not found');
       };

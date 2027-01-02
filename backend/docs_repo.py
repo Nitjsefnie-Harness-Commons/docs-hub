@@ -372,14 +372,15 @@ def purge_expired() -> int:
     return purged
 
 
-def list_versions(slug: str) -> list[dict]:
+def list_versions(slug: str, before: int | None = None,
+                  limit: int | None = None) -> list[dict]:
     with db.docs_conn() as c:
         rows = c.execute(
             "SELECT v.version, v.posted_by, v.created_at, v.byte_size, "
             "v.sha256, v.format "
             "FROM doc_versions v JOIN docs d ON d.id=v.doc_id "
-            f"WHERE d.slug=%s AND {_LIVE} ORDER BY v.version DESC",
-            (slug,),
+            f"WHERE d.slug=%s AND {_LIVE} AND v.version < COALESCE(%s, 2147483647) "
+            "ORDER BY v.version DESC LIMIT %s", (slug, before, limit),
         ).fetchall()
     return [
         {"version": r[0], "posted_by": r[1], "created_at": r[2],

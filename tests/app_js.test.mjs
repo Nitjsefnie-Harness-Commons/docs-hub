@@ -23,7 +23,13 @@ const API = {
 };
 
 function stubFetch(url, api = API) {
-  const body = api[url];
+  const [path, query] = url.split('?');
+  let body = api[path];
+  if (body?.versions) {
+    const ask = new URLSearchParams(query);
+    const below = body.versions.filter((v) => v.version < (ask.get('before') ?? Infinity));
+    body = { ...body, versions: below.slice(0, ask.get('limit')) };
+  }
   return Promise.resolve(body
     ? new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } })
     : new Response('{}', { status: 404 }));
@@ -36,17 +42,17 @@ async function until(ready) {
   while (!ready() && Date.now() < deadline) await pause();
 }
 
-async function loadPage(t, hash, api = API) {
+async function loadPage(t, hash, api = API, asked = []) {
   const dom = await JSDOM.fromFile(fileURLToPath(INDEX), {
     url: INDEX.href + hash,
     runScripts: 'dangerously',
     // jsdom reads file: URLs before any interceptor runs, so this answers only
-    // network loads, such as the font @import in styles.css, with empty CSS.
+    // network loads, such as the font stylesheet, with empty CSS.
     resources: {
       interceptors: [requestInterceptor(() => new Response('', { headers: { 'content-type': 'text/css' } }))],
     },
     beforeParse(window) {
-      window.fetch = (url) => stubFetch(url, api);
+      window.fetch = (url) => { asked.push(url); return stubFetch(url, api); };
     },
   });
   t.after(() => dom.window.close());
@@ -334,6 +340,36 @@ test('the ages and the time left move on while a document is open', async (t) =>
   assert.equal(document.getElementById('artifact'), frame, 'the document itself is not reloaded');
 });
 
+test('a page asks at once for the versions it shows, and a poll for none that it has', async (t) => {
+  const api = structuredClone(API);
+  const [row] = api['/api/versions/plans/q4'].versions;
+  api['/api/list'].docs[0].latest_version = 250;
+  api['/api/versions/plans/q4'].versions = Array.from({ length: 250 }, (_, i) => ({ ...row, version: 250 - i }));
+  const asked = [];
+  const { document, location, pollTick } = await loadPage(t, '#/d/plans/q4/v120', api, asked);
+  const first = ['/api/whoami', '/api/list', '/api/versions/plans/q4?limit=1&before=121'];
+  assert.deepEqual(asked.slice(0, 3).sort(), first.sort());
+  assert.match(document.querySelector('.which').title, /^version 120 of 250$/);
+  for (const [button, next] of [['older', 119], ['newer', 120]]) {
+    document.querySelector(`[title="${button} version"]`).click();
+    await until(() => location.hash.endsWith(next) && document.querySelector('.which')?.title === `version ${next} of 250`);
+    assert.equal(document.getElementById('artifact').getAttribute('src'), `/d/plans/q4/v${next}`);
+  }
+  location.hash = '#/d/plans/q4/versions';
+  const rows = () => [...document.querySelectorAll('.version-row .vtag')].map((el) => el.textContent);
+  for (const [top, last, links] of [[250, 151, ['older →']], [150, 51, ['← newer', 'older →']], [50, 1, ['← newer']]]) {
+    await until(() => rows()[0] === `v${top}`);
+    assert.deepEqual([rows()[0], rows().at(-1), rows().length], [`v${top}`, `v${last}`, top - last + 1]);
+    const pages = [...document.querySelectorAll('.version-actions a[href*="/versions"]')];
+    assert.deepEqual(pages.map((a) => a.textContent), links);
+    pages.at(-1).click();
+  }
+  await until(() => rows()[0] === 'v150');
+  asked.length = 0;
+  await pollTick();
+  assert.deepEqual(asked, ['/api/list']);
+});
+
 test('only a bare L opens the version log', async (t) => {
   const { document, location, KeyboardEvent } = await loadPage(t, '#/d/plans/q4');
   for (const [held, hash] of [['ctrlKey', ''], ['metaKey', ''], ['altKey', ''], ['shiftKey', '/versions']]) {
@@ -347,7 +383,7 @@ function hold(window, path) {
   const { fetch } = window;
   let release;
   const held = new Promise((resolve) => { release = resolve; });
-  window.fetch = (url) => (url === path ? held.then(() => fetch(url)) : fetch(url));
+  window.fetch = (url) => (url.split('?')[0] === path ? held.then(() => fetch(url)) : fetch(url));
   return release;
 }
 

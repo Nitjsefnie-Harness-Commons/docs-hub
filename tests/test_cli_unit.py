@@ -523,30 +523,16 @@ def test_list_marks_markdown_docs(monkeypatch, capsys):
     assert lines[3].endswith(" Both [markdown] expires 2026-09-14T12:00:00+00:00")
 
 
-def test_versions_renders_a_row_per_version(monkeypatch, capsys):
-    tr = _Transport((200, _json({"versions": [
-        {"version": 2, "created_at": "2026-08-23T00:00:00", "posted_by": "a",
-         "byte_size": 44},
-        {"version": 1, "created_at": "2026-08-22T00:00:00", "posted_by": "a",
-         "byte_size": 12}]})))
+def test_versions_renders_a_row_per_version_and_reads_every_page(monkeypatch, capsys):
+    # The format is per version: a slug republished as Markdown keeps its older HTML versions.
+    rows = [{"version": n, "created_at": "2026-08-23T00:00:00", "posted_by": "a", "byte_size": 44,
+             "format": "markdown" if n == 1002 else "html"} for n in range(1002, 0, -1)]
+    tr = _Transport(*((200, _json({"versions": part})) for part in (rows[:1000], rows[1000:])))
     assert _main(monkeypatch, tr, "versions", "a/b") == 0
-    assert tr.paths == ["/api/versions/a/b"]
+    assert tr.paths == ["/api/versions/a/b?limit=1000", "/api/versions/a/b?limit=1000&before=3"]
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0].split() == ["v2", "2026-08-23T00:00:00", "a", "44", "bytes"]
-    assert lines[1].startswith("v1 ")
-
-
-def test_versions_marks_a_markdown_version(monkeypatch, capsys):
-    # Per version: a slug republished as Markdown keeps its older HTML versions.
-    tr = _Transport((200, _json({"versions": [
-        {"version": 2, "created_at": "2026-08-23T00:00:00", "posted_by": "a",
-         "byte_size": 44, "format": "markdown"},
-        {"version": 1, "created_at": "2026-08-22T00:00:00", "posted_by": "a",
-         "byte_size": 12, "format": "html"}]})))
-    assert _main(monkeypatch, tr, "versions", "a/b") == 0
-    lines = capsys.readouterr().out.splitlines()
-    assert lines[0].endswith("44 bytes markdown")
-    assert lines[1].endswith("12 bytes")
+    assert lines[0].split() == ["v1002", "2026-08-23T00:00:00", "a", "44", "bytes", "markdown"]
+    assert len(lines) == 1002 and lines[-1].startswith("v1 ") and lines[-1].endswith("44 bytes")
 
 
 def test_versions_reports_an_http_error_status(monkeypatch, capsys):

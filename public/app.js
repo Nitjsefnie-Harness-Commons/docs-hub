@@ -3,7 +3,7 @@
 //   #/                  → index
 //   #/d/<slug>          → doc viewer (chrome + iframe)
 //   #/d/<slug>/v<n>     → doc viewer at specific version
-//   #/d/<slug>/versions → version history
+//   #/d/<slug>/versions → version history, ?from=<n> its page from v<n> down
 
 /* global fmtBytes, age, countdown, refreshAges, absTime, esc, formatChip, visitMeta */
 /* global apiSlug, fetchJSON, apiFetch, showSignIn, signedOut, FILTER, setSort, applyFilters */
@@ -16,9 +16,10 @@ const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
 const SITE = location.host || 'docs-hub';   // a page opened from a file has no host
 let _docs = null;        // cached GET /api/list
-const _versions = new Map();  // slug → GET /api/versions/<slug>
+const _versions = new Map();  // slug → { at, rows }: version rows by number, read since the publish at `at`
                               // a Map: the URL gives the slug, and `__proto__`
                               // as an object's key writes the prototype.
+const LOG_PAGE = 100;    // versions on one page of the log
 let _whoami = null;      // cached GET /api/whoami
 let _lastSig = null;     // signature of the currently-rendered screen (poll gate)
 let _renders = 0;        // renders begun: only the newest may draw
@@ -32,24 +33,37 @@ async function loadDocs(force = false) {
 }
 
 const findDoc = (slug) => (_docs || []).find((d) => d.slug === slug);
-const findVersion = (slug, n) => (_versions.get(slug) || []).find((v) => v.version === n);
+const findVersion = (slug, n) => _versions.get(slug)?.rows.get(n);
 
-async function loadVersions(slug, force = false) {
-  // The index may name a version published since this list was cached, under an old number if the
-  // slug started over. A publish gives the document and its version one time.
-  const doc = findDoc(slug);
-  if (!_versions.has(slug) || force || (doc && findVersion(slug, doc.latest_version)?.created_at !== doc.updated_at)) {
-    try {
-      const j = await fetchJSON('/api/versions/' + apiSlug(slug));
-      _versions.set(slug, j.versions || []);
-    } catch (e) {
-      if (signedOut) throw e;
-      // On a forced refresh failure, keep whatever we already had rather
-      // than clobbering it to []. Only seed [] on a true first-load failure.
-      if (!_versions.has(slug)) _versions.set(slug, []);
-    }
+// The numbers of the versions a route shows, newest first. They run from 1 to the latest without a gap.
+function shownVersions(route) {
+  const latest = findDoc(route.slug)?.latest_version ?? 0;
+  const top = route.name === 'versions' ? Math.min(route.from ?? latest, latest) : route.version ?? latest;
+  return Array.from({ length: Math.min(route.name === 'versions' ? LOG_PAGE : 1, top) }, (_, i) => top - i);
+}
+
+async function fetchVersions(slug, top, limit) {
+  try {
+    const before = top ? `&before=${top + 1}` : '';
+    return (await fetchJSON(`/api/versions/${apiSlug(slug)}?limit=${limit}${before}`)).versions || [];
+  } catch (e) {
+    if (signedOut) throw e;
+    return [];
   }
-  return _versions.get(slug);
+}
+
+// `early` holds rows asked for before the index was known, so they may be newer or older than it.
+async function loadVersions(route, early = []) {
+  const doc = findDoc(route.slug);
+  if (!doc) return;
+  const held = _versions.get(route.slug);
+  const now = held?.at === doc.updated_at ? held : { at: doc.updated_at, rows: new Map() };
+  const keep = (rows) => rows.forEach((v) => now.rows.set(v.version, v));
+  // A publish gives the document and its version one time; under another the slug started over.
+  keep(early.filter((v) => v.version !== doc.latest_version || v.created_at === doc.updated_at));
+  const shown = shownVersions(route);
+  if (shown.some((n) => !now.rows.has(n))) keep(await fetchVersions(route.slug, shown[0], shown.length));
+  if (now.rows.size) _versions.set(route.slug, now);   // after a failure the old rows stay
 }
 
 async function loadWhoami(force = false) {
@@ -245,16 +259,12 @@ function renderDocViewer(slug, requestedVersion) {
   const doc = findDoc(slug);
   if (!doc) return renderNotFound('/d/' + slug);
 
-  const versions = _versions.get(slug) || [];
   const latest = doc.latest_version;
   const ver = requestedVersion ?? latest;
-  const v = versions.find((x) => x.version === ver);
+  const v = findVersion(slug, ver);
   if (!v) return renderNotFound('/d/' + slug + '/v' + ver);
 
   const isStale = ver !== latest;
-  const idx = versions.findIndex((x) => x.version === ver);
-  const newer = versions[idx - 1];
-  const older = versions[idx + 1];
 
   const crumbs = [
     { label: 'index', href: '#/' },
@@ -287,9 +297,9 @@ function renderDocViewer(slug, requestedVersion) {
         </div>
         <div class="actions">
           <div class="nav-arrows">
-            <button ${older ? `onclick="location.hash='#/d/${esc(slug)}/v${older.version}'"` : 'aria-disabled="true"'} title="older version">←</button>
+            <button ${ver > 1 ? `onclick="location.hash='#/d/${esc(slug)}/v${ver - 1}'"` : 'aria-disabled="true"'} title="older version">←</button>
             <span class="which" title="version ${v.version} of ${latest}">v${v.version} / v${latest}</span>
-            <button ${newer ? `onclick="location.hash='#/d/${esc(slug)}/v${newer.version}'"` : 'aria-disabled="true"'} title="newer version">→</button>
+            <button ${ver < latest ? `onclick="location.hash='#/d/${esc(slug)}/v${ver + 1}'"` : 'aria-disabled="true"'} title="newer version">→</button>
           </div>
           ${isStale ? `<a class="btn accent" href="#/d/${esc(slug)}">latest →</a>` : ''}
           <a class="btn" href="#/d/${esc(slug)}/versions">log <span class="kbd">L</span></a>
@@ -354,11 +364,13 @@ const _docKeydown = (e) => {
   }
 };
 
-function renderVersions(slug) {
+function renderVersions(route) {
+  const slug = route.slug;
   const doc = findDoc(slug);
   if (!doc) return renderNotFound('/d/' + slug + '/versions');
-  const versions = _versions.get(slug) || [];
   const latest = doc.latest_version;
+  const shown = shownVersions(route), top = shown[0], last = shown.at(-1);
+  const page = (from, label) => `<a class="btn" href="#/d/${esc(slug)}/versions${from < latest ? '?from=' + from : ''}">${label}</a>`;
 
   const crumbs = [
     { label: 'index', href: '#/' },
@@ -367,7 +379,7 @@ function renderVersions(slug) {
     { label: 'versions' },
   ];
 
-  const rows = versions
+  const rows = shown.map((n) => findVersion(slug, n)).filter(Boolean)
     .map(
       (v) => `
       <div class="version-row" data-href="#/d/${esc(slug)}/v${v.version}">
@@ -396,9 +408,11 @@ function renderVersions(slug) {
       <div class="version-head">
         <div>
           <h1 id="title" tabindex="-1">${esc(doc.title)}</h1>
-          <div class="sub"><span class="prompt">›</span>${esc(slug)} · ${versions.length} version${versions.length === 1 ? '' : 's'}</div>
+          <div class="sub"><span class="prompt">›</span>${esc(slug)} · ${latest} version${latest === 1 ? '' : 's'}${shown.length < latest ? ` · v${top} to v${last}` : ''}</div>
         </div>
         <div class="version-actions">
+          ${top < latest ? page(top + LOG_PAGE, '← newer') : ''}
+          ${last > 1 ? page(last - 1, 'older →') : ''}
           <a class="btn" href="#/d/${esc(slug)}">view latest →</a>
           <a class="btn" href="#/">← back to index</a>
         </div>
@@ -458,10 +472,9 @@ function sigIndex() {
     .join('\n');
 }
 
-function sigVersions(slug) {
-  return (_versions.get(slug) || [])
-    .map((v) => v.version + '|' + v.sha256)
-    .join('\n');
+function sigVersions(route) {
+  return findDoc(route.slug)?.latest_version + '\n' +
+    shownVersions(route).map((n) => findVersion(route.slug, n)?.created_at).join('\n');
 }
 
 // Keys off the ONE version on screen: a route pinned to /v<n> stays at n, a bare
@@ -483,7 +496,7 @@ function refreshVisitMeta(slug) {
 
 function currentSig(route) {
   if (route.name === 'index') return sigIndex();
-  if (route.name === 'versions') return sigVersions(route.slug);
+  if (route.name === 'versions') return sigVersions(route);
   if (route.name === 'viewer') return sigViewer(route);
   return null;
 }
@@ -494,8 +507,8 @@ function parseRoute() {
   const h = location.hash.replace(/^#/, '') || '/';
   if (h === '/' || h === '') return { name: 'index' };
   if (h === '/404') return { name: '404' };
-  let m = h.match(/^\/d\/(.+?)\/versions$/);
-  if (m) return { name: 'versions', slug: m[1] };
+  let m = h.match(/^\/d\/(.+?)\/versions(?:\?from=(\d+))?$/);
+  if (m) return { name: 'versions', slug: m[1], from: Number(m[2]) || null };
   m = h.match(/^\/d\/(.+?)\/v(\d+)$/);
   if (m) return { name: 'viewer', slug: m[1], version: Number(m[2]) };
   m = h.match(/^\/d\/(.+)$/);
@@ -512,21 +525,15 @@ async function render() {
   let html;
   let failed = false;
   try {
-    await loadWhoami();
-    if (route.name === 'index') {
-      await loadDocs();
-      html = renderIndex();
-    } else if (route.name === 'versions') {
-      await loadDocs();
-      await loadVersions(route.slug);
-      html = renderVersions(route.slug);
-    } else if (route.name === 'viewer') {
-      await loadDocs();
-      await loadVersions(route.slug);
-      html = renderDocViewer(route.slug, route.version);
-    } else {
-      html = renderNotFound();
-    }
+    // What the address already tells is asked for at once, not after the index.
+    const early = route.slug && _docs === null
+      ? fetchVersions(route.slug, route.version ?? route.from, route.name === 'versions' ? LOG_PAGE : 1) : [];
+    const [, , rows] = await Promise.all([loadWhoami(), route.name !== '404' && loadDocs(), early]);
+    if (route.slug) await loadVersions(route, rows);
+    if (route.name === 'index') html = renderIndex();
+    else if (route.name === 'versions') html = renderVersions(route);
+    else if (route.name === 'viewer') html = renderDocViewer(route.slug, route.version);
+    else html = renderNotFound();
   } catch (e) {
     html = signedOut ? renderTopbar() : renderError(e);
     failed = true;
@@ -534,7 +541,7 @@ async function render() {
   if (mine !== _renders) return;   // the reader went on while this one loaded
   keepFocus(() => { root.innerHTML = html; });
   showSignIn();
-  if (!signedOut) arrive(route.name + '|' + route.slug, $('.which')?.title || '');
+  if (!signedOut) arrive([route.name, route.slug, route.from].join('|'), $('.which')?.title || '');
   switch (route.name) {
     case 'index':    wireIndex(); break;
     case 'versions': wireVersions(); break;
@@ -571,17 +578,10 @@ async function pollTick() {
   if (document.visibilityState === 'hidden') return;
   const route = parseRoute();
   try {
-    if (route.name === 'index') {
+    if (route.name !== '404') {
       await loadDocs(true);
-      maybeRerender();
-    } else if (route.name === 'viewer') {
-      await loadDocs(true);                      // refreshes latest_version
-      await loadVersions(route.slug, true);      // refreshes the new version object
+      if (route.slug) await loadVersions(route);   // asks only for what a publish changed
       refreshVisitMeta(route.slug);
-      maybeRerender();                           // resolved DISPLAYED version only
-    } else if (route.name === 'versions') {
-      await loadDocs(true);
-      await loadVersions(route.slug, true);
       maybeRerender();
     }
   } catch {
