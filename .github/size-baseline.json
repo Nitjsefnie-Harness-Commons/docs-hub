@@ -1,12 +1,12 @@
 {
   "trees": {
-    "tests/": 11812
+    "tests/": 11810
   },
   "schema_version": 1,
   "baseline": {
     "public/app.js": 603,
     "public/styles.css": 608,
-    "tests/test_cli_unit.py": 695,
+    "tests/test_cli_unit.py": 687,
     "tests/test_docs_repo.py": 573
   }
 }
