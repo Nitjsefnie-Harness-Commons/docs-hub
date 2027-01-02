@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import hashlib
 
-from fastapi import APIRouter, Body, Form, Query, Request, UploadFile
+from fastapi import APIRouter, Body, Form, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, Field, ValidationError
 from starlette.responses import HTMLResponse, JSONResponse, Response
 
 from backend import docs_repo, session
@@ -123,11 +125,29 @@ async def api_list(request: Request, project: str = "", agent: str = "") -> Resp
     return _unless_current(request, {"ok": True, "docs": docs})
 
 
-@router.api_route("/versions/{slug:path}", methods=["GET", "HEAD"])
-async def api_versions(request: Request, slug: str,
-                       before: int | None = Query(None, ge=1, le=2147483647),
-                       limit: int | None = Query(None, ge=1, le=1000)) -> Response:
-    vs = await run_db(docs_repo.list_versions, slug, before, limit)
+class _Page(BaseModel):
+    before: int | None = Field(None, ge=1, le=2147483647)
+    limit: int | None = Field(None, ge=1, le=1000)
+
+
+def _page(request: Request) -> tuple[int | None, int | None]:
+    # Query() parameters cost every request, also one that gives none.
+    if not request.scope["query_string"]:
+        return None, None
+    try:
+        page = _Page.model_validate(dict(request.query_params))
+    except ValidationError as e:
+        raise RequestValidationError([{**error, "loc": ("query", *error["loc"])}
+                                      for error in e.errors(include_url=False)]) from e
+    return page.before, page.limit
+
+
+@router.api_route("/versions/{slug:path}", methods=["GET", "HEAD"], openapi_extra={
+    "parameters": [{"name": name, "in": "query", "required": False,
+                    "schema": {"type": "integer", "minimum": 1, "maximum": most}}
+                   for name, most in (("before", 2147483647), ("limit", 1000))]})
+async def api_versions(request: Request, slug: str) -> Response:
+    vs = await run_db(docs_repo.list_versions, slug, *_page(request))
     if not vs:
         return JSONResponse({"ok": False, "error": "not found"}, status_code=404)
     for v in vs:
