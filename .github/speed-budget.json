@@ -11,8 +11,8 @@
   "workloads": {
     "cli.text": 14055343847,
     "cli.transfer": 15266696812,
-    "service.list": 6926127753,
+    "service.list": 6960472541,
     "service.publish": 6838851950,
-    "service.versions": 6899600126
+    "service.versions": 6930037652
   }
 }
