@@ -93,6 +93,9 @@ sha256sum -c SHA256SUMS &&
 docs-hub --version
 ```
 
+If the last line answers `docs-hub: command not found`, `~/.local/bin` is not
+in your `PATH` yet: log in again, or run `export PATH="$HOME/.local/bin:$PATH"`.
+
 To update, run the block again. To remove it, run
 `rm -r ~/.local/share/docs-hub ~/.local/bin/docs-hub`. With `pipx`, the last
 steps are `pipx install "./$wheel"` (`--force` to update) and
@@ -132,8 +135,13 @@ blob store — see `tests/conftest.py`. No live network is touched.
 
 ## First installation
 
-The server needs Python 3.15 or newer and PostgreSQL. In a checkout, with a
-Postgres role that may create databases:
+The server needs Python 3.15 or newer and PostgreSQL. Debian 13 and Ubuntu
+26.04 have no package for that Python. There, install
+[uv](https://docs.astral.sh/uv/getting-started/installation/) and run
+`uv python install 3.15`, which puts `python3.15` into `~/.local/bin`; if the
+command is not found, see [Install](#install).
+
+In a checkout, with a Postgres role that may create databases:
 
 ```bash
 python3.15 -m venv .venv
