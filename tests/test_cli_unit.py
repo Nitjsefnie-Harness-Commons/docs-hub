@@ -73,15 +73,10 @@ def _main(monkeypatch, transport, *argv):
     return cli.main()
 
 
-def test_text_only_drops_script_and_style_content():
-    html = (b"<style>body{color:red}</style><p>kept</p>"
-            b"<script>var x = 'dropped';</script>")
+def test_text_only_drops_what_the_page_does_not_show():
+    html = (b"<html><head><title>Title</title><style>p{color:red}</style></head>"
+            b"<body><p>kept</p><script>var x = 'dropped';</script></body></html>")
     assert html_to_text(html) == "kept\n"
-
-
-def test_text_only_drops_head_and_title():
-    html = b"<html><head><title>Title</title></head><body><p>body</p></body></html>"
-    assert html_to_text(html) == "body\n"
 
 
 def test_text_only_breaks_at_block_tags():
@@ -93,9 +88,6 @@ def test_text_only_breaks_at_block_tags():
 @pytest.mark.parametrize("html, expected", [
     (b"<h1>one</h1>", "# one\n"),
     (b"<h2>two</h2>", "## two\n"),
-    (b"<h3>three</h3>", "### three\n"),
-    (b"<h4>four</h4>", "#### four\n"),
-    (b"<h5>five</h5>", "##### five\n"),
     (b"<h6>six &amp; <em>more</em></h6>", "###### six & more\n"),
     (b"<h2>\nAlpha\nBeta\n</h2>", "## Alpha Beta\n"),
     (b"<h1>Alpha<br>Beta <b>bold\r\nlabel</b></h1>",

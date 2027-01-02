@@ -15,6 +15,13 @@ _BLOCK_TAGS = {"p", "div", "br", "hr", "li", "tr", "section", "article",
 _CODE_MARK = "\udc00"
 
 
+def _number(attrs: list, name: str, default: int) -> int:
+    try:
+        return int(dict(attrs)[name])
+    except (KeyError, TypeError, ValueError):
+        return default
+
+
 class _TextExtractor(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
@@ -26,6 +33,9 @@ class _TextExtractor(HTMLParser):
         self._bold_end = -1
         self._pre_depth = 0
         self._pre_start = False
+        self._lists: list[int | None] = []  # the next number of each open list, None in a <ul>
+        self._item = ""
+        self._link_end = -1
         self.code: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list) -> None:
@@ -33,6 +43,14 @@ class _TextExtractor(HTMLParser):
         if self._skip_depth == 0 and tag == "pre":
             self._pre_depth += 1
             self._pre_start = True
+        if self._skip_depth == 0 and tag in {"ol", "ul"}:
+            self._lists.append(_number(attrs, "start", 1) if tag == "ol" else None)
+        elif self._skip_depth == 0 and tag == "li" and self._lists:
+            if (number := self._lists[-1]) is not None:
+                number = _number(attrs, "value", number)
+                # Kept for the first text: a <p> inside the item breaks the line once more.
+                self._item += f"{number}. "
+                self._lists[-1] = number + 1
         if tag in _SKIP_TAGS:
             self._skip_depth += 1
         elif tag in _BLOCK_TAGS:
@@ -44,6 +62,9 @@ class _TextExtractor(HTMLParser):
             self._bold_depth += 1
         elif self._skip_depth == 0 and tag in {"td", "th"}:
             self._parts.append(" | ")
+        elif tag == "a" and self._link_end == len(self._parts) and not self._pre_depth:
+            # Only the style sheet sets these links apart.
+            self._parts.append(" ")
 
     def handle_endtag(self, tag: str) -> None:
         if self._skip_depth == 0 and tag == "pre" and self._pre_depth:
@@ -51,6 +72,14 @@ class _TextExtractor(HTMLParser):
             if self._parts[-1] == _CODE_MARK:
                 # The end of the block breaks the line already.
                 self.code[-1] = self.code[-1].removesuffix("\n")
+        if self._skip_depth == 0:
+            if tag == "li" and self._item:
+                self._parts.append(self._item)
+                self._item = ""
+            elif tag in {"ol", "ul"} and self._lists:
+                self._lists.pop()
+            elif tag == "a":
+                self._link_end = len(self._parts)
         if tag in _SKIP_TAGS and self._skip_depth:
             self._skip_depth -= 1
         elif tag in _BLOCK_TAGS:
@@ -66,6 +95,10 @@ class _TextExtractor(HTMLParser):
 
     def handle_data(self, data: str) -> None:
         if self._skip_depth == 0:
+            if self._item and data.strip():
+                self._parts.append(self._item + "\n" * bool(self._pre_depth))
+                self._item = ""
+                data = data if self._pre_depth else data.lstrip()
             if self._pre_depth and not self._in_heading:
                 if self._pre_start:
                     # HTML drops a line break right after <pre>.
