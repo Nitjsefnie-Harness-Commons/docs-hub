@@ -93,6 +93,7 @@ public/*
 scripts/*
 !scripts/*.sh
 !scripts/pre-push
+!scripts/local_hub.py
 !scripts/ci/
 scripts/ci/*
 !scripts/ci/*.py
