@@ -12,8 +12,8 @@
     3038
   ],
   ".github/workflows/ci-gate.yml": [
-    966,
-    5030
+    905,
+    5006
   ],
   ".github/workflows/codeql.yml": [
     1102,
