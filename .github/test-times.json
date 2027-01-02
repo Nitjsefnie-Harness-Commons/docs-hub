@@ -834,7 +834,6 @@
         10.28
       ],
       "tests/test_budget_raise_push.py": [
-        8.53,
         8.87,
         10.09,
         11.45,
@@ -843,7 +842,8 @@
         7.03,
         12.95,
         14.93,
-        7.46
+        7.46,
+        7.97
       ],
       "tests/test_budget_raise_rebaseline.py": [
         18.59,
@@ -979,7 +979,6 @@
         0.15
       ],
       "tests/test_speed_rebaseline.py": [
-        10.4,
         8.09,
         10.39,
         10.38,
@@ -988,7 +987,8 @@
         10.45,
         6.91,
         6.82,
-        6.58
+        6.58,
+        6.3
       ],
       "tests/test_speed_rebaseline_push.py": [
         6.2,
