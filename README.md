@@ -172,6 +172,9 @@ never changes one that exists.
 
 - `deploy/` contains a systemd unit running `uvicorn backend.app:app`
   on a local port, plus an nginx vhost template to put in front of it.
+- For a monitor, `/health` answers 200 while the process runs, and `/ready`
+  answers 200 only while both databases can be reached. While one cannot, every
+  request that needs it gets a 503 with a JSON error.
 
 Required environment for the running service:
 

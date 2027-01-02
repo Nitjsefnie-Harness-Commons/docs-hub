@@ -53,4 +53,10 @@ async def health() -> dict:
     return {"ok": True}
 
 
+@app.api_route("/ready", methods=["GET", "HEAD"])
+def ready() -> dict:
+    db.ping()
+    return {"ok": True}
+
+
 app.mount("/", StaticFiles(directory=str(_PUBLIC_DIR), html=True), name="spa")

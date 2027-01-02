@@ -4,12 +4,14 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
 import time
 from urllib.parse import urlsplit
 
+from psycopg import OperationalError
 from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 
@@ -17,10 +19,12 @@ from backend import docs_repo
 from backend.settings import required
 from backend.workers import run_db
 
+_LOG = logging.getLogger(__name__)
+
 SESSION_COOKIE_NAME = "session"
 SESSION_COOKIE_MAX_AGE = 7 * 24 * 3600
 
-_PUBLIC_PATHS = {"/health", "/login", "/logout", "/privacy"}
+_PUBLIC_PATHS = {"/health", "/ready", "/login", "/logout", "/privacy"}
 
 # /d/<slug>/v<n> stays auth-gated even for public docs.
 _VERSION_PATH = re.compile(r"^/d/.+/v\d+$")
@@ -101,6 +105,15 @@ def _unauthorized(request: Request) -> Response:
 
 
 async def auth_middleware(request: Request, call_next):
+    try:
+        return await _admit(request, call_next)
+    except OperationalError as e:
+        _LOG.error("database unavailable: %s", e)
+        return JSONResponse({"ok": False, "error": "the database is unavailable, try again"},
+                            status_code=503)
+
+
+async def _admit(request: Request, call_next) -> Response:
     path = request.url.path
     if path in _PUBLIC_PATHS:
         return await call_next(request)
