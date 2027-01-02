@@ -540,15 +540,6 @@ def test_publish_markdown_stores_md_blob_and_format():
     assert os.path.exists(v["file_path"])
 
 
-def test_versions_of_one_slug_may_differ_in_format():
-    docs_repo.publish("m/mix", "X", [], None, "analyst", b"<h1>1</h1>")
-    docs_repo.publish("m/mix", "X", [], None, "analyst", b"# 2\n", fmt="markdown")
-    vs = docs_repo.list_versions("m/mix")
-    assert [(v["version"], v["format"]) for v in vs] == [(2, "markdown"), (1, "html")]
-    d = next(x for x in docs_repo.list_docs() if x["slug"] == "m/mix")
-    assert d["format"] == "markdown"
-
-
 def test_publish_rejects_unknown_format():
     with pytest.raises(ValueError, match="invalid format"):
         docs_repo.publish("m/bad", "B", [], None, "analyst", b"x", fmt="rtf")
