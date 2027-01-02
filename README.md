@@ -102,7 +102,8 @@ steps are `pipx install "./$wheel"` (`--force` to update) and
 
 - Python + FastAPI + uvicorn; psycopg3 against Postgres.
 - Metadata and the version index live in a Postgres database; HTML
-  blobs are stored on local disk, one file per version.
+  blobs are stored on local disk, one file per version; a version with the
+  same content as the one before it uses that one's file.
 - Human auth verifies user ID + password against a shared `users`
   table, then issues an HMAC-signed session cookie.
 - Agent auth is a shared API key presented in an `x-docs-key` header.
@@ -200,7 +201,8 @@ After pulling a version that changes `requirements.txt`, run
 One deployment's documents live in two places a backup must copy together:
 the docs database named by `DOCS_HUB_DATABASE_URL_DOCS` (the `docs`,
 `doc_versions` and `doc_visits` tables of `backend/schema.sql`), and the blob
-directory named by `DOCS_HUB_STORE_ROOT` (one file per version — `backend/storage.py`). The
+directory named by `DOCS_HUB_STORE_ROOT` (one file per version, shared by
+consecutive versions with the same content — `backend/storage.py`). The
 shared auth database (`DOCS_HUB_DATABASE_URL_AUTH`, the `users` table) is
 out of scope: docs-hub reads it for login but does not own it, so it is
 backed up under whatever procedure its owner provides.
@@ -255,7 +257,7 @@ cp -a /backup/docs-hub-store-<date>/. "${DOCS_HUB_STORE_ROOT:?}"/
 
 Each stored `file_path` is the realpath of
 `<DOCS_HUB_STORE_ROOT>/<slug>/v<N>.html|.md` taken at publish time
-(`backend/storage.py`), so when the new `DOCS_HUB_STORE_ROOT` differs from
+(`backend/storage.py`), where `N` is the version that wrote the file, so when the new `DOCS_HUB_STORE_ROOT` differs from
 the original, rewrite the prefix — reads refuse any stored path outside the
 current store, so an unrewritten restore fails loudly rather than silently
 missing; the one quiet case is a new root that contains the old one, where

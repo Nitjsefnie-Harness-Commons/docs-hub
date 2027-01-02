@@ -10,24 +10,30 @@ import pytest
 from backend import db, docs_repo, storage
 
 
-def test_publish_creates_v1():
-    res = docs_repo.publish("analyst/x", "Title X", ["t1"], "proj", "analyst",
-                            b"<h1>v1</h1>")
-    assert res["version"] == 1
-    assert res["slug"] == "analyst/x"
-    latest = docs_repo.get_latest("analyst/x")
-    assert latest["version"] == 1
-    assert latest["html"] == b"<h1>v1</h1>"
-
-
 def test_republish_increments_version():
-    docs_repo.publish("analyst/x", "Title X", [], None, "analyst", b"<h1>v1</h1>")
-    res2 = docs_repo.publish("analyst/x", "Title X v2", [], None, "kimi",
-                             b"<h1>v2</h1>")
+    res = docs_repo.publish("analyst/x", "Title X", ["t1"], "proj", "analyst", b"<h1>v1</h1>")
+    assert (res["version"], res["slug"]) == (1, "analyst/x")
+    latest = docs_repo.get_latest("analyst/x")
+    assert (latest["version"], latest["html"]) == (1, b"<h1>v1</h1>")
+    res2 = docs_repo.publish("analyst/x", "Title X v2", [], None, "kimi", b"<h1>v2</h1>")
     assert res2["version"] == 2
     assert docs_repo.get_latest("analyst/x")["html"] == b"<h1>v2</h1>"
-    v1 = docs_repo.get_version("analyst/x", 1)
-    assert v1["html"] == b"<h1>v1</h1>"
+    assert docs_repo.get_version("analyst/x", 1)["html"] == b"<h1>v1</h1>"
+
+
+def test_unchanged_publish_shares_the_intact_file_of_the_version_before():
+    page = b"<h1>hourly</h1>"
+    for number, (body, fmt, damage, name) in enumerate([
+            (page, "html", None, "v1.html"), (page, "html", None, "v1.html"),
+            (page, "html", os.unlink, "v3.html"),
+            (page, "html", lambda path: os.truncate(path, 3), "v4.html"),
+            (page, "markdown", None, "v5.md"), (page.upper(), "markdown", None, "v6.md")], 1):
+        if damage:
+            damage(docs_repo.get_version("same/hourly", number - 1)["file_path"])
+        docs_repo.publish("same/hourly", "Hourly", [], None, "analyst", body, fmt=fmt)
+        latest = docs_repo.get_latest("same/hourly")
+        assert (latest["version"], latest["html"], latest["byte_size"]) == (number, body, len(body))
+        assert os.path.basename(latest["file_path"]) == name
 
 
 def _assert_no_publish_rows(slug):
@@ -456,13 +462,6 @@ def test_publish_with_ttl_sets_expires_at_in_the_future():
     assert d["expires_at"] == res["expires_at"]
 
 
-def test_publish_without_ttl_is_permanent():
-    res = docs_repo.publish("e/perm", "E", [], None, "analyst", b"<h1>1</h1>")
-    assert res["expires_at"] is None
-    d = next(x for x in docs_repo.list_docs() if x["slug"] == "e/perm")
-    assert d["expires_at"] is None
-
-
 def test_every_republish_states_the_expiry_again():
     docs_repo.publish("e/again", "E", [], None, "analyst", b"<h1>1</h1>", ttl_seconds=60)
     res = docs_repo.publish("e/again", "E", [], None, "analyst", b"<h1>2</h1>",
@@ -471,6 +470,7 @@ def test_every_republish_states_the_expiry_again():
     assert res["expires_at"] > datetime.now(timezone.utc) + timedelta(hours=1)
     res = docs_repo.publish("e/again", "E", [], None, "analyst", b"<h1>3</h1>")
     assert (res["version"], res["expires_at"]) == (3, None)
+    assert docs_repo.list_docs()[0]["expires_at"] is None
 
 
 def test_expired_doc_is_invisible_on_every_read_path():
