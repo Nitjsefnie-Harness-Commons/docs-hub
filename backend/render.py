@@ -20,7 +20,7 @@ body { margin: 0; background: var(--bg); color: var(--fg);
        line-height: 1.55; }
 @media (max-device-width: 600px) and (min-width: 900px) { html { zoom: 2.4; } }
 @media (max-device-width: 385px) and (min-width: 900px) { html { zoom: 2.7; } }
-main.md { padding: 2rem 1.25rem 4rem; }
+main.md { padding: 2rem 1.25rem 4rem; overflow-wrap: anywhere; }
 main.md > :first-child { margin-top: 0; }
 h1, h2, h3, h4, h5, h6 { line-height: 1.25; margin: 2rem 0 0.75rem; }
 h1 { font-size: 1.9rem; }
@@ -36,7 +36,7 @@ code { background: var(--code-bg); padding: 0.15em 0.35em;
 pre { background: var(--code-bg); padding: 0.85rem 1rem; border-radius: 5px;
       overflow-x: auto; }
 pre code { background: none; padding: 0; }
-table { border-collapse: collapse; display: block; overflow-x: auto;
+table { border-collapse: collapse; display: block; overflow-x: auto; overflow-wrap: normal;
         max-width: 100%; margin: 1rem 0; }
 th, td { border: 1px solid var(--rule); padding: 0.4rem 0.7rem;
          text-align: left; }
@@ -44,6 +44,8 @@ th { background: var(--code-bg); }
 blockquote { margin: 1rem 0; padding: 0.1rem 1rem;
              border-left: 4px solid var(--rule); color: var(--muted); }
 img { max-width: 100%; }
+@media print { pre { white-space: pre-wrap; }
+               table { display: table; overflow-wrap: anywhere; } }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #16181c; --fg: #e6e6e6; --muted: #a6a6a6;
           --rule: #3a3d42; --code-bg: #24262b; }

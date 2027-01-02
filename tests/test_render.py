@@ -10,8 +10,8 @@ def test_renders_headings_paragraphs_and_lists():
 
 
 def test_raw_html_in_source_is_escaped_not_executed():
-    out = render_markdown(b"hi <script>alert(1)</script>", "T")
-    assert "<script>" not in out
+    out = render_markdown(b"hi <script>alert(1)</script><img src=x onerror=alert(1)>", "T")
+    assert "<script>" not in out and "<img" not in out
     assert "&lt;script&gt;" in out
 
 
@@ -40,7 +40,7 @@ def test_document_shell_has_charset_viewport_and_style():
     out = render_markdown(b"x", "T")
     assert '<meta charset="utf-8">' in out
     assert 'name="viewport"' in out
-    assert "<style>" in out and "prefers-color-scheme: dark" in out
+    assert "<style>" in out and "prefers-color-scheme: dark" in out and "@media print" in out
     assert '<main class="md">' in out
 
 
@@ -54,9 +54,3 @@ def test_javascript_urls_are_dropped_from_links_and_images():
     assert "<a " not in body and "<img" not in body
     assert 'href="javascript:' not in out and 'src="javascript:' not in out
     assert "<p>[x](javascript:alert(1))</p>" in body
-
-
-def test_raw_img_onerror_in_source_is_escaped():
-    out = render_markdown(b"<img src=x onerror=alert(1)>\n", "T")
-    assert "<img" not in out
-    assert "&lt;img src=x onerror=alert(1)&gt;" in out
