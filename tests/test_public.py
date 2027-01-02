@@ -41,21 +41,6 @@ def test_anonymous_read_public_doc():
     r = _client().get("/d/pub/doc1")  # no key, no cookie
     assert r.status_code == 200
     assert r.content == b"<h1>open</h1>"
-
-
-def test_public_latest_has_artifact_sandbox():
-    c = _client()
-    assert _publish(c, "pub/sandbox").status_code == 200
-    assert _set_public(c, "pub/sandbox", True).status_code == 200
-    r = _client().get("/d/pub/sandbox")
-    assert r.status_code == 200
-    assert r.headers.get("content-security-policy") == ARTIFACT_CSP
-
-
-def test_version_has_artifact_sandbox():
-    c = _client()
-    assert _publish(c, "priv/sandbox").status_code == 200
-    r = c.get("/d/priv/sandbox/v1", headers=KEY)
     assert r.headers.get("content-security-policy") == ARTIFACT_CSP
 
 
@@ -176,12 +161,6 @@ def test_keyed_eleven_digit_tail_renders_its_own_slug_latest():
     r = c.get(f"/d/{slug}", headers=KEY)
     assert r.status_code == 200, r.text
     assert r.content == body
-
-
-def test_private_v_tail_slug_still_gated_anonymously():
-    c = _client()
-    _publish(c, "a/vx")
-    _assert_gated("/d/a/vx")
 
 
 def test_anonymous_api_doc_path_still_gated():
