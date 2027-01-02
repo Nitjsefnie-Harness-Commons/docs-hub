@@ -181,7 +181,7 @@ def test_cli_republish_keeps_tags_and_project_until_told_to_clear_them(tmp_path,
 @pytest.mark.parametrize("slug", ["přehled", "a b", "a?b", "a\udcff"])
 def test_a_slug_no_document_can_have_reads_as_not_found(cli_server, command, slug):
     got = _run(command, slug)
-    assert (got.returncode, got.stderr) == (1, "ERROR: HTTP 404\n")
+    assert got.returncode == 1 and got.stderr.startswith("ERROR: HTTP 404: document ")
 
 
 def test_cli_get_into_a_reader_that_stops_early_is_quiet(tmp_path, cli_server):
