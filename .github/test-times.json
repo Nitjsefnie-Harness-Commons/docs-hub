@@ -392,6 +392,9 @@
       "tests/test_docs_repo.py": [
         0.0
       ],
+      "tests/test_local_hub.py": [
+        0.0
+      ],
       "tests/test_login_rate_limit.py": [
         0.0
       ],
@@ -462,6 +465,9 @@
         0.0
       ],
       "tests/test_speed_rebaseline_push.py": [
+        0.0
+      ],
+      "tests/test_speed_rebaseline_start.py": [
         0.0
       ],
       "tests/test_speed_tree.py": [
@@ -627,6 +633,9 @@
         1.39,
         2.6
       ],
+      "tests/test_local_hub.py": [
+        3.34
+      ],
       "tests/test_login_rate_limit.py": [
         0.35
       ],
@@ -662,14 +671,16 @@
         2.64,
         4.9,
         2.73,
-        4.62
+        4.62,
+        6.91
       ],
       "tests/test_render.py": [
         0.11
       ],
       "tests/test_rerun_unacquired.py": [
         1.92,
-        2.99
+        2.99,
+        4.58
       ],
       "tests/test_schema.py": [
         0.01
@@ -698,12 +709,14 @@
         6.46,
         3.83,
         3.38,
-        5.42
+        5.42,
+        8.18
       ],
       "tests/test_speed_gate.py": [
         0.88,
         1.98,
-        2.48
+        2.48,
+        3.17
       ],
       "tests/test_speed_image.py": [
         0.17
@@ -739,6 +752,9 @@
         4.81,
         7.32,
         8.42
+      ],
+      "tests/test_speed_rebaseline_start.py": [
+        0.37
       ],
       "tests/test_speed_tree.py": [
         4.78,
@@ -831,7 +847,8 @@
       ],
       "tests/test_budget_raise_matrix.py": [
         6.98,
-        10.28
+        10.28,
+        11.82
       ],
       "tests/test_budget_raise_push.py": [
         11.45,
@@ -865,7 +882,6 @@
         2.56
       ],
       "tests/test_cli.py": [
-        4.34,
         5.44,
         5.76,
         3.53,
@@ -874,7 +890,8 @@
         9.86,
         7.94,
         9.75,
-        8.59
+        8.59,
+        10.05
       ],
       "tests/test_cli_delete.py": [
         0.06
@@ -896,6 +913,9 @@
       ],
       "tests/test_docs_repo.py": [
         1.07
+      ],
+      "tests/test_local_hub.py": [
+        3.36
       ],
       "tests/test_login_rate_limit.py": [
         0.38
@@ -931,7 +951,8 @@
         3.95,
         2.42,
         4.0,
-        2.29
+        2.29,
+        4.9
       ],
       "tests/test_render.py": [
         0.04
@@ -1000,6 +1021,9 @@
         4.54,
         7.2
       ],
+      "tests/test_speed_rebaseline_start.py": [
+        0.26
+      ],
       "tests/test_speed_tree.py": [
         4.06,
         5.94,
@@ -1008,7 +1032,6 @@
         3.42
       ],
       "tests/test_speed_workflow.py": [
-        4.4,
         5.54,
         5.65,
         6.32,
@@ -1017,7 +1040,8 @@
         3.81,
         3.7,
         5.86,
-        3.55
+        3.55,
+        6.43
       ],
       "tests/test_stalled_test.py": [
         1.52
@@ -1033,7 +1057,8 @@
         18.94,
         30.28,
         25.52,
-        31.64
+        31.64,
+        32.05
       ],
       "tests/test_ttl.py": [
         0.35
@@ -1106,6 +1131,9 @@
       "tests/test_docs_repo.py": [
         0.0
       ],
+      "tests/test_local_hub.py": [
+        0.0
+      ],
       "tests/test_login_rate_limit.py": [
         0.0
       ],
@@ -1176,6 +1204,9 @@
         0.0
       ],
       "tests/test_speed_rebaseline_push.py": [
+        0.0
+      ],
+      "tests/test_speed_rebaseline_start.py": [
         0.0
       ],
       "tests/test_speed_tree.py": [
@@ -1268,6 +1299,9 @@
       "tests/test_docs_repo.py": [
         0.0
       ],
+      "tests/test_local_hub.py": [
+        0.0
+      ],
       "tests/test_login_rate_limit.py": [
         0.0
       ],
@@ -1339,6 +1373,9 @@
         0.0
       ],
       "tests/test_speed_rebaseline_push.py": [
+        0.0
+      ],
+      "tests/test_speed_rebaseline_start.py": [
         0.0
       ],
       "tests/test_speed_tree.py": [
@@ -1430,6 +1467,9 @@
       "tests/test_docs_repo.py": [
         0.0
       ],
+      "tests/test_local_hub.py": [
+        0.0
+      ],
       "tests/test_login_rate_limit.py": [
         0.0
       ],
@@ -1501,6 +1541,9 @@
         0.0
       ],
       "tests/test_speed_rebaseline_push.py": [
+        0.0
+      ],
+      "tests/test_speed_rebaseline_start.py": [
         0.0
       ],
       "tests/test_speed_tree.py": [
