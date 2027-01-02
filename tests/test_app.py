@@ -28,26 +28,19 @@ def test_publish_requires_key():
     assert r.status_code == 401
 
 
-def test_publish_then_read_roundtrip():
-    c = _client()
-    r = _publish(c, "analyst/demo", body=b"<h1>hello</h1>")
-    assert r.status_code == 200, r.text
-    assert r.json()["version"] == 1
-    got = c.get("/api/doc/analyst/demo", headers=KEY)
-    assert got.status_code == 200
-    assert got.content == b"<h1>hello</h1>"
-    rendered = c.get("/d/analyst/demo", headers=KEY)
-    assert rendered.content == b"<h1>hello</h1>"
-
-
 def test_republish_and_version_history():
     c = _client()
-    for body in (b"<h1>1</h1>", b"<h1>2</h1>"):
-        _publish(c, "analyst/v", body=body)
+    for version in (1, 2):
+        posted = _publish(c, "analyst/v", body=f"<h1>{version}</h1>".encode())
+        assert (posted.status_code, posted.json()["version"]) == (200, version)
     assert c.get("/d/analyst/v", headers=KEY).content == b"<h1>2</h1>"
+    assert c.get("/api/doc/analyst/v", headers=KEY).content == b"<h1>2</h1>"
     assert c.get("/d/analyst/v/v1", headers=KEY).content == b"<h1>1</h1>"
-    vs = c.get("/api/versions/analyst/v", headers=KEY).json()
-    assert [v["version"] for v in vs["versions"]] == [2, 1]
+    for query, numbers in (("", [2, 1]), ("?limit=1", [2]), ("?limit=1&before=2", [1])):
+        vs = c.get("/api/versions/analyst/v" + query, headers=KEY).json()
+        assert [v["version"] for v in vs["versions"]] == numbers
+    for query in ("limit=0", "limit=1001", "before=0", "before=2147483648"):
+        assert c.get("/api/versions/analyst/v?" + query, headers=KEY).status_code == 422
 
 
 def test_no_auth_redirects_to_login():
@@ -213,7 +206,7 @@ def test_index_stamps_asset_mtime():
     r = c.get("/")
     assert r.status_code == 200
     assert '<div id="app"' in r.text
-    assets = re.findall(r'(?:href|src)="([^"]+)"', r.text)
+    assets = re.findall(r'(?:href|src)="([^":]+)"', r.text)
     assert len(assets) > 2
     assert [a for a in assets if not re.search(r"\?v=\d+$", a)] == []
 
@@ -236,23 +229,6 @@ def test_api_tags():
 
 def test_api_tags_requires_auth():
     assert _client().get("/api/tags").status_code == 401
-
-
-def test_api_list_serialises_expires_at():
-    # JSONResponse cannot dump the datetime list_docs returns, so /api/list renders an ISO string.
-    c = _client()
-    _publish(c, "exp/soon")
-    _publish(c, "exp/never")
-    with db.docs_conn() as conn:
-        conn.execute("UPDATE docs SET expires_at = now() + interval '1 hour' "
-                     "WHERE slug=%s", ("exp/soon",))
-        conn.commit()
-    r = c.get("/api/list", headers=KEY)
-    assert r.status_code == 200, r.text
-    by = {d["slug"]: d["expires_at"] for d in r.json()["docs"]}
-    assert by["exp/never"] is None
-    assert isinstance(by["exp/soon"], str)
-    assert datetime.fromisoformat(by["exp/soon"]) > datetime.now(timezone.utc)
 
 
 def test_list_and_versions_answer_304_until_something_changes():

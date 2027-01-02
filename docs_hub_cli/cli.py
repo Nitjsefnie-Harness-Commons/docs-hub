@@ -221,20 +221,26 @@ def cmd_list(args: argparse.Namespace) -> int:
 
 
 def cmd_versions(args: argparse.Namespace) -> int:
-    status, raw, _ = _request("GET", f"/api/versions/{_quote(args.slug)}")
-    if status != 200:
-        print(f"ERROR: HTTP {status}", file=sys.stderr)
-        return 1
-    try:
-        versions = _response_rows(raw, "versions")
-        lines: list[str] = []
-        for v in versions:
-            # Per version: republishing as Markdown keeps earlier HTML versions.
-            fmt = " markdown" if v.get("format") == "markdown" else ""
-            lines.append(f"v{v['version']:<3} {v['created_at']} {v['posted_by']:<12} "
-                         f"{v['byte_size']} bytes{fmt}")
-    except (ValueError, KeyError, TypeError):
-        return _invalid_response(status, raw)
+    lines: list[str] = []
+    before = ""
+    while True:
+        status, raw, _ = _request("GET", f"/api/versions/{_quote(args.slug)}?limit=1000{before}")
+        if status != 200:
+            print(f"ERROR: HTTP {status}", file=sys.stderr)
+            return 1
+        try:
+            versions = _response_rows(raw, "versions")
+            for v in versions:
+                # Per version: republishing as Markdown keeps earlier HTML versions.
+                fmt = " markdown" if v.get("format") == "markdown" else ""
+                lines.append(f"v{v['version']:<3} {v['created_at']} {v['posted_by']:<12} "
+                             f"{v['byte_size']} bytes{fmt}")
+        except (ValueError, KeyError, TypeError):
+            return _invalid_response(status, raw)
+        # A hub before 0.3.6 ignores the limit and sends all of them.
+        if len(versions) != 1000 or versions[-1]["version"] == 1:
+            break
+        before = f"&before={versions[-1]['version']}"
     for line in lines:
         print(line)
     return 0

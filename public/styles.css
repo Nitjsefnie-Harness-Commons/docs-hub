@@ -1,8 +1,6 @@
 /* docs-hub mockup — three themes (refined-dark / terminal / system),
    four accents, two densities. All monospace. */
 
-@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap');
-
 :root {
   /* Refined dark, violet accent, dense — committed direction. */
   --bg:         #0a0c0f;
