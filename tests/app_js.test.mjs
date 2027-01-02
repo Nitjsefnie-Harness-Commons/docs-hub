@@ -398,3 +398,18 @@ for (const open of ['#/d/plans/q4', '#/']) {
     assert.match(document.querySelector('.docchrome .meta').textContent, /sha bbbbbbbbbb/);
   });
 }
+
+for (const [asked, next] of [
+  ['?next=/d/plans/q4#sec-2', '/d/plans/q4#sec-2'], ['?next=/d/plans/q4', '/d/plans/q4'],
+  ['#/d/plans/q4', '/#/d/plans/q4'],
+]) {
+  test(`the sign-in page opened as /login${asked} leads to ${next}`, async (t) => {
+    const source = await readFile(new URL('../backend/login.py', import.meta.url), 'utf8');
+    const page = source.match(/_LOGIN_HTML = """(.*?)"""/s)[1].replaceAll('{{', '{').replaceAll('}}', '}');
+    const url = new URL(`http://hub.example/login${asked}`);
+    const { window } = new JSDOM(page.replace('{next}', url.searchParams.get('next') ?? '/'),
+      { url: url.href, runScripts: 'dangerously' });
+    t.after(() => window.close());
+    assert.equal(window.document.forms[0].elements.next.value, next);
+  });
+}

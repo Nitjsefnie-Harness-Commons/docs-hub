@@ -25,8 +25,8 @@ _PUBLIC_PATHS = {"/health", "/login", "/logout", "/privacy"}
 # /d/<slug>/v<n> stays auth-gated even for public docs.
 _VERSION_PATH = re.compile(r"^/d/.+/v\d+$")
 
-# Where a sign-in may lead: a document's own address or its page in the SPA.
-_NEXT = re.compile(r"/(?:#/)?d/[a-z0-9_/-]+")
+# Where a sign-in may lead: a document's own address, with a section, or its page in the SPA.
+_NEXT = re.compile(r"/#/d/[a-z0-9_/-]+|/d/[a-z0-9_/-]+(?:#[!-~]*)?")
 
 
 def safe_next(path: str) -> str:
@@ -90,8 +90,10 @@ def has_valid_api_key(request: Request) -> bool:
     return bool(expected) and bool(got) and hmac.compare_digest(got, expected)
 
 
-def _unauthorized(path: str) -> Response:
-    if path.startswith("/api/"):
+def _unauthorized(request: Request) -> Response:
+    path = request.url.path
+    # A client with a key is no browser: it would take the sign-in page for the document.
+    if path.startswith("/api/") or request_api_key(request):
         return JSONResponse({"ok": False, "error": "Unauthorized"}, status_code=401)
     target = safe_next(path)
     return RedirectResponse("/login" if target == "/" else f"/login?next={target}",
@@ -125,7 +127,7 @@ async def auth_middleware(request: Request, call_next):
             request.state.user_id = None
             return await call_next(request)
 
-    return _unauthorized(path)
+    return _unauthorized(request)
 
 
 DELETE_TOKEN_TTL = 300  # seconds

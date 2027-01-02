@@ -1,4 +1,4 @@
-"""Which slugs a document may have, and how its page answers a HEAD, a delete and a BOM."""
+"""Which slugs a document may have, and how a HEAD, a wrong key, a delete and a BOM are answered."""
 import os
 
 import pytest
@@ -34,8 +34,32 @@ def test_head_answers_like_get_and_is_no_visit():
     assert docs_repo.list_docs()[0]["visits"] == 0
     got = anonymous.get("/d/pub/head")
     assert (head.status_code, head.content, head.headers) == (200, b"", got.headers)
+    assert got.headers["cache-control"] == "no-store"
     assert TestClient(app).head("/d/pub/head/v1", headers=KEY).status_code == 200
     assert anonymous.head("/d/pub/none", follow_redirects=False).status_code == 302
+
+
+@pytest.mark.parametrize("path, status", [
+    ("/", 200), ("/login", 200), ("/logout", 303), ("/health", 200), ("/privacy", 200),
+    ("/api/list", 200), ("/api/versions/a/one", 200), ("/api/versions/a/none", 404),
+    ("/api/doc/a/one", 200), ("/api/whoami", 200), ("/api/tags", 200),
+])
+def test_head_has_the_status_of_get(monkeypatch, tmp_path, path, status):
+    (tmp_path / "privacy.md").write_text("# Notice", encoding="utf-8")
+    monkeypatch.setenv("DOCS_HUB_PRIVACY_NOTICE_FILE", str(tmp_path / "privacy.md"))
+    docs_repo.publish("a/one", "T", [], None, "a", b"<h1>one</h1>")
+    client = TestClient(app, headers=KEY, follow_redirects=False)
+    assert client.head(path).status_code == status
+    assert docs_repo.list_docs()[0]["visits"] == 0
+    assert client.get(path).status_code == status
+
+
+def test_a_wrong_key_is_refused_and_not_sent_to_the_sign_in_page():
+    docs_repo.publish("a/one", "T", [], None, "a", b"<h1>one</h1>")
+    docs_repo.set_public("a/one", True)
+    client = TestClient(app, headers={"x-docs-key": "wrong"}, follow_redirects=False)
+    assert client.get("/d/a/one/v1").status_code == 401
+    assert client.get("/d/a/one").status_code == 200
 
 
 def test_a_document_read_while_it_is_deleted_is_missing_not_an_error(monkeypatch):

@@ -77,8 +77,9 @@ _LOGIN_HTML = """<!DOCTYPE html>
  <div class="err">{err}</div>
 {privacy}</form>
 <script>
- // Only the browser sees a #/d/... address; the redirect here kept it.
- if (location.hash.startsWith("#/d/")) document.forms[0].next.value = "/" + location.hash;
+ // Only the browser sees what follows the #: a page of the viewer, or a section of the document.
+ const next = document.forms[0].elements.next, hash = location.hash;
+ next.value = hash.startsWith("#/d/") ? "/" + hash : next.value + hash;
 </script></body></html>
 """
 
@@ -88,11 +89,12 @@ def _login_page(request: Request, err: str, next_: str,
     # The {privacy} slot fills only when the operator configured the notice.
     return HTMLResponse(
         _LOGIN_HTML.format(site=html.escape(request.url.netloc), err=err,
-                           privacy=privacy.link("priv"), next=session.safe_next(next_)),
+                           privacy=privacy.link("priv"),
+                           next=html.escape(session.safe_next(next_))),
         status_code=status_code)
 
 
-@router.get("/login")
+@router.api_route("/login", methods=["GET", "HEAD"])
 def login_page(request: Request,
                next_: Annotated[str, Query(alias="next")] = "") -> HTMLResponse:
     return _login_page(request, "", next_)
@@ -122,7 +124,7 @@ async def login_post(request: Request, user_id: str = Form(""),
     return resp
 
 
-@router.get("/logout")
+@router.api_route("/logout", methods=["GET", "HEAD"])
 def logout() -> Response:
     resp = RedirectResponse("/login", status_code=303)
     resp.delete_cookie(session.SESSION_COOKIE_NAME, path="/")
